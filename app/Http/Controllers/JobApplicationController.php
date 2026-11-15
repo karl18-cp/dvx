@@ -4,8 +4,10 @@ namespace App\Http\Controllers;
 
 use App\Models\JobApplication;
 use App\Services\ApplicantExamService;
+use App\Services\FileMalwareScanner;
 use App\Services\PublicFormService;
 use App\Services\RecruitmentEmailService;
+use App\Services\SensitiveDataAccessService;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -33,6 +35,7 @@ class JobApplicationController extends Controller
         $data['phone_normalized'] = strlen($digits) > 10 ? substr($digits, -10) : $digits;
         if ($resume) {
             $file = $resume;
+            app(FileMalwareScanner::class)->scanUpload($file, 'applicant_resume', null, 'resume');
             $path = $file->store('job-applications/'.now()->format('Y/m'), 'local');
             $data = [...$data, 'resume_disk' => 'local', 'resume_path' => $path, 'resume_original_name' => $file->getClientOriginalName(), 'resume_mime' => $file->getMimeType(), 'resume_size' => $file->getSize()];
         }
@@ -125,11 +128,13 @@ class JobApplicationController extends Controller
         return back()->with('status', $sent ? 'Application email accepted by the mail server.' : 'Email could not be sent. Check the Gmail SMTP configuration. The application is still saved.');
     }
 
-    public function resume(JobApplication $application): BinaryFileResponse
+    public function resume(Request $request, JobApplication $application): BinaryFileResponse
     {
         abort_unless($application->resume_disk && $application->resume_path, 404);
         $disk = Storage::disk($application->resume_disk);
         abort_unless($disk->exists($application->resume_path), 404);
+        app(FileMalwareScanner::class)->assertStoredFileSafe($application->resume_disk, $application->resume_path, 'applicant_resume', $request->user(), $application);
+        app(SensitiveDataAccessService::class)->record($request->user(), 'resume', 'download', $application, context: 'Applicant resume', metadata: ['application_reference' => $application->id]);
 
         return response()->download($disk->path($application->resume_path), $application->resume_original_name, ['Cache-Control' => 'private, no-store']);
     }

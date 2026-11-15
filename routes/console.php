@@ -6,7 +6,9 @@ use App\Services\AssessmentScheduleService;
 use App\Services\BackupService;
 use App\Services\CampaignIntegrityService;
 use App\Services\DocumentExpirationService;
+use App\Services\HelpDeskSlaService;
 use App\Services\OperationsHealthService;
+use App\Services\RecognitionRewardService;
 use App\Services\WorkplaceEmailService;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
@@ -65,6 +67,18 @@ Artisan::command('documents:scan-expirations', function (DocumentExpirationServi
 })->purpose('Create administrator alerts for expiring contracts and compliance documents');
 
 Schedule::command('documents:scan-expirations')->dailyAt('08:00')->timezone('Asia/Manila')->withoutOverlapping();
+
+Artisan::command('recognition:sync', function (RecognitionRewardService $service) {
+    $this->info('Recognition awards created: '.$service->syncAll());
+})->purpose('Grant attendance, learning, and ranking milestone awards');
+
+Schedule::command('recognition:sync')->dailyAt('01:00')->timezone('Asia/Manila')->withoutOverlapping();
+
+Artisan::command('help-desk:deadline-alerts', function (HelpDeskSlaService $service) {
+    $this->info('Help desk deadline alerts created: '.$service->alert());
+})->purpose('Notify service owners about approaching and overdue help desk deadlines');
+
+Schedule::command('help-desk:deadline-alerts')->everyFifteenMinutes()->withoutOverlapping();
 
 Artisan::command('system:backup', function (BackupService $service) {
     $run = $service->run();

@@ -7,6 +7,8 @@ use App\Models\User;
 use App\Services\AssessmentNotificationService;
 use App\Services\AuditLogService;
 use App\Services\ContractSigningService;
+use App\Services\FileMalwareScanner;
+use App\Services\SensitiveDataAccessService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -27,6 +29,7 @@ class DigitalContractController extends Controller
                 'issued_at' => $contract->issued_at?->toIso8601String(), 'signed_at' => $contract->signature?->signed_at?->toIso8601String(),
                 'signature_hash' => $contract->signature?->signature_hash, 'signed_pdf_available' => (bool) $contract->signed_pdf_path,
             ]);
+        app(SensitiveDataAccessService::class)->record($actor, 'contract', 'list', EmployeeContract::class, $actor, 'My contracts');
 
         return Inertia::render('my-contracts', ['contracts' => $contracts, 'signerName' => $actor->name, 'consentText' => ContractSigningService::CONSENT]);
     }
@@ -49,6 +52,7 @@ class DigitalContractController extends Controller
         $storedPath = null;
         try {
             $file = $request->file('document');
+            app(FileMalwareScanner::class)->scanUpload($file, 'employee_contract', $actor, 'document');
             $storedPath = $file->store('employee-contracts/'.$contract->user_id, 'local');
             throw_if(! $storedPath, new \RuntimeException('The new contract version could not be stored.'));
             $version = DB::transaction(function () use ($actor, $audit, $contract, $data, $file, $storedPath) {
@@ -105,6 +109,9 @@ class DigitalContractController extends Controller
         $actor = $this->actor($request);
         abort_unless($contract->user_id === $actor->id || $actor->hasPermission('finance.manage'), 403);
         abort_unless($contract->file_path && Storage::disk($contract->file_disk)->exists($contract->file_path), 404);
+        app(FileMalwareScanner::class)->assertStoredFileSafe($contract->file_disk, $contract->file_path, 'employee_contract', $actor, $contract);
+        $contract->loadMissing('employee');
+        app(SensitiveDataAccessService::class)->record($actor, 'contract', $request->boolean('inline') ? 'preview' : 'download', $contract, $contract->employee, 'Original contract document', ['document_version' => $contract->version, 'inline' => $request->boolean('inline')]);
 
         if ($request->boolean('inline') && ($contract->mime_type === 'application/pdf' || str_starts_with($contract->mime_type, 'image/'))) {
             return response()->file(Storage::disk($contract->file_disk)->path($contract->file_path), ['Content-Type' => $contract->mime_type, 'Content-Disposition' => 'inline', 'Cache-Control' => 'private, no-store', 'X-Content-Type-Options' => 'nosniff']);
@@ -118,6 +125,9 @@ class DigitalContractController extends Controller
         $actor = $this->actor($request);
         abort_unless($contract->user_id === $actor->id || $actor->hasPermission('finance.manage'), 403);
         abort_unless($contract->signing_status === 'signed' && $contract->signed_pdf_path && Storage::disk($contract->signed_pdf_disk)->exists($contract->signed_pdf_path), 404);
+        app(FileMalwareScanner::class)->assertStoredFileSafe($contract->signed_pdf_disk, $contract->signed_pdf_path, 'signed_employee_contract', $actor, $contract);
+        $contract->loadMissing('employee');
+        app(SensitiveDataAccessService::class)->record($actor, 'contract', 'download', $contract, $contract->employee, 'Signed contract PDF', ['document_version' => $contract->version, 'signed' => true]);
 
         return Storage::disk($contract->signed_pdf_disk)->download($contract->signed_pdf_path, 'Divertex-Signed-Contract-'.$contract->id.'-v'.$contract->version.'.pdf', ['Content-Type' => 'application/pdf', 'Cache-Control' => 'private, no-store', 'X-Content-Type-Options' => 'nosniff']);
     }

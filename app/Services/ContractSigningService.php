@@ -24,6 +24,7 @@ class ContractSigningService
         }
         $disk = Storage::disk($contract->file_disk);
         abort_unless($disk->exists($contract->file_path), 404);
+        app(FileMalwareScanner::class)->assertStoredFileSafe($contract->file_disk, $contract->file_path, 'employee_contract', $actor, $contract);
         $hash = hash_file('sha256', $disk->path($contract->file_path));
         EmployeeContract::query()
             ->where('version_group', $contract->version_group)
@@ -60,6 +61,7 @@ class ContractSigningService
                 }
                 $disk = Storage::disk($contract->file_disk);
                 abort_unless($disk->exists($contract->file_path), 404);
+                app(FileMalwareScanner::class)->assertStoredFileSafe($contract->file_disk, $contract->file_path, 'employee_contract', $signer, $contract);
                 $documentHash = hash_file('sha256', $disk->path($contract->file_path));
                 if (! hash_equals((string) $contract->document_sha256, $documentHash)) {
                     throw ValidationException::withMessages(['contract' => 'The source document no longer matches the issued version. Contact an administrator.']);

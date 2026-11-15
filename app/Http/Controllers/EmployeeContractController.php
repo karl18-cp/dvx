@@ -6,6 +6,8 @@ use App\Models\EmployeeContract;
 use App\Models\User;
 use App\Services\AccountingService;
 use App\Services\AuditLogService;
+use App\Services\FileMalwareScanner;
+use App\Services\SensitiveDataAccessService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -44,8 +46,11 @@ class EmployeeContractController extends Controller
             $query->whereNull('archived_at')->when($filters['status'] ?? null, fn ($q, $value) => $q->where('status', $value));
         }
 
+        $records = $query->latest('id')->paginate(20);
+        $records->getCollection()->each(fn (EmployeeContract $contract) => app(SensitiveDataAccessService::class)->record($request->user(), 'contract', 'list', $contract, $contract->employee, 'Employee contract register', ['document_version' => $contract->version]));
+
         return response()->json([
-            'records' => $query->latest('id')->paginate(20),
+            'records' => $records,
             'summary' => [
                 'training' => EmployeeContract::whereNull('archived_at')->where('contract_type', 'training')->count(),
                 'employment' => EmployeeContract::whereNull('archived_at')->where('contract_type', 'employment')->count(),
@@ -70,6 +75,7 @@ class EmployeeContractController extends Controller
                     return;
                 }
                 $file = $request->file('document');
+                app(FileMalwareScanner::class)->scanUpload($file, 'employee_contract', $request->user(), 'document');
                 $storedPath = $file->store('employee-contracts/'.$employee->id, 'local');
                 if (! $storedPath) {
                     throw new \RuntimeException('The contract file could not be saved.');
@@ -102,6 +108,8 @@ class EmployeeContractController extends Controller
     public function show(Request $request, EmployeeContract $contract, AccountingService $service): JsonResponse
     {
         $service->authorize($request->user());
+        $contract->loadMissing('employee');
+        app(SensitiveDataAccessService::class)->record($request->user(), 'contract', 'view', $contract, $contract->employee, 'Contract record details', ['document_version' => $contract->version]);
 
         return response()->json($contract->load(['employee:id,name,username,role,status', 'creator:id,name', 'updater:id,name', 'signature']))
             ->header('Cache-Control', 'private, no-store');
@@ -118,6 +126,7 @@ class EmployeeContractController extends Controller
         try {
             $file = $request->file('document');
             if ($file) {
+                app(FileMalwareScanner::class)->scanUpload($file, 'employee_contract', $request->user(), 'document');
                 $newPath = $file->store('employee-contracts/'.$data['user_id'], 'local');
                 if (! $newPath) {
                     throw new \RuntimeException('The replacement contract file could not be saved.');
@@ -182,6 +191,9 @@ class EmployeeContractController extends Controller
     {
         $service->authorize($request->user());
         abort_unless(Storage::disk($contract->file_disk)->exists($contract->file_path), 404);
+        app(FileMalwareScanner::class)->assertStoredFileSafe($contract->file_disk, $contract->file_path, 'employee_contract', $request->user(), $contract);
+        $contract->loadMissing('employee');
+        app(SensitiveDataAccessService::class)->record($request->user(), 'contract', 'download', $contract, $contract->employee, 'Original employee contract', ['document_version' => $contract->version]);
 
         return Storage::disk($contract->file_disk)->download($contract->file_path, $contract->original_filename, [
             'Content-Type' => $contract->mime_type,

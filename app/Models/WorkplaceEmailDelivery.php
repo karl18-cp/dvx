@@ -10,6 +10,6 @@ class WorkplaceEmailDelivery extends Model
 
     protected function casts(): array
     {
-        return ['payload' => 'array', 'queued_at' => 'datetime', 'sent_at' => 'datetime'];
+        return ['payload' => 'array', 'not_before' => 'datetime', 'queued_at' => 'datetime', 'sent_at' => 'datetime'];
     }
 }

@@ -10,6 +10,7 @@ class AssessmentMediaStorage
 {
     public function store(UploadedFile $file, int $assessmentId): array
     {
+        app(FileMalwareScanner::class)->scanUpload($file, 'training_assessment_material', auth()->user(), 'file');
         $disk = (string) config('assessments.media_disk', 'local');
         $extension = strtolower($file->getClientOriginalExtension());
         $storedFilename = Str::uuid()->toString().'.'.$extension;

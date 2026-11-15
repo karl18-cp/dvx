@@ -4,6 +4,7 @@ import {
     CalendarCheck,
     CalendarClock,
     CheckCircle2,
+    ClipboardCheck,
     ChevronLeft,
     ChevronRight,
     Clock3,
@@ -66,6 +67,24 @@ type Appointment = {
     application: Applicant;
     interviewer: Interviewer;
     events: Event[];
+    scorecards: InterviewScorecard[];
+};
+
+type InterviewScorecard = {
+    id: number;
+    interviewer_id: number;
+    interviewer_name: string;
+    communication_score: number;
+    experience_score: number;
+    english_proficiency_score: number;
+    technical_ability_score: number;
+    cultural_fit_score: number;
+    average_score: string;
+    recommendation: 'advance' | 'hold' | 'reject';
+    strengths: string | null;
+    concerns: string | null;
+    comments: string | null;
+    submitted_at: string;
 };
 
 type Props = {
@@ -81,6 +100,8 @@ type Props = {
         needs_invite: number;
     };
     emailConfigured: boolean;
+    viewerId: number;
+    canManage: boolean;
 };
 
 type Slot = { value: string; label: string };
@@ -136,6 +157,26 @@ const formDefaults = {
     notes: '',
 };
 
+const scoreDefaults = {
+    communication_score: '3',
+    experience_score: '3',
+    english_proficiency_score: '3',
+    technical_ability_score: '3',
+    cultural_fit_score: '3',
+    recommendation: 'hold',
+    strengths: '',
+    concerns: '',
+    comments: '',
+};
+
+const scoreFields = [
+    ['communication_score', 'Communication'],
+    ['experience_score', 'Relevant experience'],
+    ['english_proficiency_score', 'English proficiency'],
+    ['technical_ability_score', 'Technical ability'],
+    ['cultural_fit_score', 'Cultural fit'],
+] as const;
+
 export default function InterviewCalendar({
     appointments,
     applicants,
@@ -144,6 +185,8 @@ export default function InterviewCalendar({
     status,
     summary,
     emailConfigured,
+    viewerId,
+    canManage,
 }: Props) {
     const [scheduler, setScheduler] = useState<'new' | Appointment | null>(
         null,
@@ -152,7 +195,9 @@ export default function InterviewCalendar({
     const [slots, setSlots] = useState<Slot[]>([]);
     const [loadingSlots, setLoadingSlots] = useState(false);
     const [statusNotes, setStatusNotes] = useState('');
+    const [scoring, setScoring] = useState<Appointment | null>(null);
     const form = useForm(formDefaults);
+    const scoreForm = useForm(scoreDefaults);
 
     const [year, monthNumber] = month.split('-').map(Number);
     const first = new Date(`${month}-01T00:00:00+08:00`);
@@ -283,6 +328,46 @@ export default function InterviewCalendar({
             },
         );
 
+    const openScorecard = (appointment: Appointment) => {
+        const existing = appointment.scorecards.find(
+            (scorecard) => scorecard.interviewer_id === viewerId,
+        );
+        scoreForm.clearErrors();
+        scoreForm.setData(
+            existing
+                ? {
+                      communication_score: String(existing.communication_score),
+                      experience_score: String(existing.experience_score),
+                      english_proficiency_score: String(
+                          existing.english_proficiency_score,
+                      ),
+                      technical_ability_score: String(
+                          existing.technical_ability_score,
+                      ),
+                      cultural_fit_score: String(existing.cultural_fit_score),
+                      recommendation: existing.recommendation,
+                      strengths: existing.strengths ?? '',
+                      concerns: existing.concerns ?? '',
+                      comments: existing.comments ?? '',
+                  }
+                : scoreDefaults,
+        );
+        setDetail(null);
+        setScoring(appointment);
+    };
+
+    const submitScorecard = (event: FormEvent) => {
+        event.preventDefault();
+        if (!scoring) return;
+        scoreForm.put(
+            `/management/interview-calendar/${scoring.id}/scorecard`,
+            {
+                preserveScroll: true,
+                onSuccess: () => setScoring(null),
+            },
+        );
+    };
+
     return (
         <>
             <Head title="Interview Calendar" />
@@ -302,16 +387,18 @@ export default function InterviewCalendar({
                                 and keep applicants and calendars updated.
                             </p>
                         </div>
-                        <button
-                            type="button"
-                            onClick={() => openNew()}
-                            className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-red-700 px-5 text-sm font-bold text-white shadow-lg shadow-red-900/15 hover:bg-red-800"
-                        >
-                            <Plus className="size-4" /> Schedule interview
-                        </button>
+                        {canManage && (
+                            <button
+                                type="button"
+                                onClick={() => openNew()}
+                                className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-red-700 px-5 text-sm font-bold text-white shadow-lg shadow-red-900/15 hover:bg-red-800"
+                            >
+                                <Plus className="size-4" /> Schedule interview
+                            </button>
+                        )}
                     </header>
 
-                    {!emailConfigured && (
+                    {canManage && !emailConfigured && (
                         <div className="flex items-start gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
                             <AlertTriangle className="mt-0.5 size-5 shrink-0" />
                             <div>
@@ -456,14 +543,22 @@ export default function InterviewCalendar({
                                     >
                                         {day && (
                                             <>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => openNew(key)}
-                                                    className="mb-2 flex size-7 items-center justify-center rounded-full text-xs font-bold text-slate-700 hover:bg-red-50 hover:text-red-700"
-                                                    title="Schedule on this date"
-                                                >
-                                                    {day}
-                                                </button>
+                                                {canManage ? (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() =>
+                                                            openNew(key)
+                                                        }
+                                                        className="mb-2 flex size-7 items-center justify-center rounded-full text-xs font-bold text-slate-700 hover:bg-red-50 hover:text-red-700"
+                                                        title="Schedule on this date"
+                                                    >
+                                                        {day}
+                                                    </button>
+                                                ) : (
+                                                    <span className="mb-2 flex size-7 items-center justify-center text-xs font-bold text-slate-700">
+                                                        {day}
+                                                    </span>
+                                                )}
                                                 <div className="space-y-1.5">
                                                     {dayAppointments
                                                         .slice(0, 4)
@@ -910,6 +1005,98 @@ export default function InterviewCalendar({
                                     <b>Notes:</b> {detail.notes}
                                 </div>
                             )}
+                            <div>
+                                <div className="mb-2 flex items-center justify-between gap-3">
+                                    <h3 className="font-black text-slate-900">
+                                        Interview scorecards
+                                    </h3>
+                                    <span className="text-xs font-semibold text-slate-500">
+                                        {detail.scorecards.length}{' '}
+                                        {detail.scorecards.length === 1
+                                            ? 'evaluation'
+                                            : 'evaluations'}
+                                    </span>
+                                </div>
+                                {detail.scorecards.length ? (
+                                    <div className="space-y-3">
+                                        {detail.scorecards.map((scorecard) => (
+                                            <div
+                                                key={scorecard.id}
+                                                className="rounded-2xl border border-slate-200 bg-white p-4"
+                                            >
+                                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                                    <div>
+                                                        <p className="font-bold text-slate-900">
+                                                            {scorecard.interviewer_name}
+                                                        </p>
+                                                        <p className="text-xs text-slate-500">
+                                                            {dateTime(
+                                                                scorecard.submitted_at,
+                                                            )}
+                                                        </p>
+                                                    </div>
+                                                    <div className="flex items-center gap-2">
+                                                        <span className="rounded-full bg-red-50 px-3 py-1 text-sm font-black text-red-700">
+                                                            {scorecard.average_score}/5
+                                                        </span>
+                                                        <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-bold text-slate-700">
+                                                            {pretty(
+                                                                scorecard.recommendation,
+                                                            )}
+                                                        </span>
+                                                    </div>
+                                                </div>
+                                                <div className="mt-3 grid grid-cols-2 gap-2 text-xs sm:grid-cols-5">
+                                                    {scoreFields.map(
+                                                        ([key, label]) => (
+                                                            <div
+                                                                key={key}
+                                                                className="rounded-xl bg-slate-50 p-2"
+                                                            >
+                                                                <p className="text-slate-500">
+                                                                    {label}
+                                                                </p>
+                                                                <b className="text-slate-900">
+                                                                    {scorecard[key]}/5
+                                                                </b>
+                                                            </div>
+                                                        ),
+                                                    )}
+                                                </div>
+                                                {(scorecard.strengths ||
+                                                    scorecard.concerns ||
+                                                    scorecard.comments) && (
+                                                    <div className="mt-3 space-y-1 text-sm text-slate-600">
+                                                        {scorecard.strengths && (
+                                                            <p>
+                                                                <b>Strengths:</b>{' '}
+                                                                {scorecard.strengths}
+                                                            </p>
+                                                        )}
+                                                        {scorecard.concerns && (
+                                                            <p>
+                                                                <b>Concerns:</b>{' '}
+                                                                {scorecard.concerns}
+                                                            </p>
+                                                        )}
+                                                        {scorecard.comments && (
+                                                            <p>
+                                                                <b>Comments:</b>{' '}
+                                                                {scorecard.comments}
+                                                            </p>
+                                                        )}
+                                                    </div>
+                                                )}
+                                            </div>
+                                        ))}
+                                    </div>
+                                ) : (
+                                    <div className="rounded-xl border border-dashed border-slate-300 p-4 text-sm text-slate-500">
+                                        No interviewer evaluation has been
+                                        submitted yet.
+                                    </div>
+                                )}
+                            </div>
                             {detail.events.length > 0 && (
                                 <div>
                                     <h3 className="mb-2 font-black text-slate-900">
@@ -945,7 +1132,7 @@ export default function InterviewCalendar({
                                     </div>
                                 </div>
                             )}
-                            {['scheduled', 'rescheduled'].includes(
+                            {canManage && ['scheduled', 'rescheduled'].includes(
                                 detail.status,
                             ) && (
                                 <textarea
@@ -959,7 +1146,24 @@ export default function InterviewCalendar({
                             )}
                         </div>
                         <footer className="flex flex-wrap justify-end gap-2 border-t border-slate-200 bg-slate-50 px-6 py-4">
-                            {['scheduled', 'rescheduled'].includes(
+                            {!['cancelled', 'no_show'].includes(
+                                detail.status,
+                            ) && (
+                                <button
+                                    type="button"
+                                    onClick={() => openScorecard(detail)}
+                                    className="mr-auto inline-flex h-10 items-center gap-2 rounded-xl bg-slate-900 px-4 text-sm font-bold text-white"
+                                >
+                                    <ClipboardCheck className="size-4" />
+                                    {detail.scorecards.some(
+                                        (item) =>
+                                            item.interviewer_id === viewerId,
+                                    )
+                                        ? 'Edit my scorecard'
+                                        : 'Complete scorecard'}
+                                </button>
+                            )}
+                            {canManage && ['scheduled', 'rescheduled'].includes(
                                 detail.status,
                             ) && (
                                 <>
@@ -1015,6 +1219,168 @@ export default function InterviewCalendar({
                             )}
                         </footer>
                     </div>
+                </div>
+            )}
+
+            {scoring && (
+                <div
+                    className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm"
+                    role="dialog"
+                    aria-modal="true"
+                >
+                    <form
+                        onSubmit={submitScorecard}
+                        className="flex max-h-[94dvh] w-full max-w-3xl flex-col overflow-hidden rounded-[28px] bg-white shadow-2xl"
+                    >
+                        <header className="flex items-start justify-between border-b border-slate-200 px-6 py-5">
+                            <div>
+                                <p className="text-xs font-bold tracking-[0.18em] text-red-700 uppercase">
+                                    Interview evaluation
+                                </p>
+                                <h2 className="mt-1 text-xl font-black text-slate-950">
+                                    {scoring.application.first_name}{' '}
+                                    {scoring.application.last_name}
+                                </h2>
+                                <p className="text-sm text-slate-500">
+                                    Rate each competency from 1 (needs
+                                    improvement) to 5 (excellent).
+                                </p>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setScoring(null)}
+                                className="rounded-full p-2 text-slate-500 hover:bg-slate-100"
+                                aria-label="Close scorecard"
+                            >
+                                <X className="size-5" />
+                            </button>
+                        </header>
+                        <div className="space-y-5 overflow-y-auto p-6">
+                            <div className="grid gap-3 sm:grid-cols-2">
+                                {scoreFields.map(([key, label]) => (
+                                    <Field
+                                        key={key}
+                                        label={label}
+                                        error={scoreForm.errors[key]}
+                                    >
+                                        <select
+                                            className="control"
+                                            value={scoreForm.data[key]}
+                                            onChange={(event) =>
+                                                scoreForm.setData(
+                                                    key,
+                                                    event.target.value,
+                                                )
+                                            }
+                                        >
+                                            {[1, 2, 3, 4, 5].map((value) => (
+                                                <option
+                                                    key={value}
+                                                    value={value}
+                                                >
+                                                    {value} —{' '}
+                                                    {
+                                                        [
+                                                            '',
+                                                            'Needs improvement',
+                                                            'Below expectations',
+                                                            'Meets expectations',
+                                                            'Very good',
+                                                            'Excellent',
+                                                        ][value]
+                                                    }
+                                                </option>
+                                            ))}
+                                        </select>
+                                    </Field>
+                                ))}
+                                <Field
+                                    label="Recommendation"
+                                    error={scoreForm.errors.recommendation}
+                                >
+                                    <select
+                                        className="control"
+                                        value={scoreForm.data.recommendation}
+                                        onChange={(event) =>
+                                            scoreForm.setData(
+                                                'recommendation',
+                                                event.target.value,
+                                            )
+                                        }
+                                    >
+                                        <option value="advance">
+                                            Advance applicant
+                                        </option>
+                                        <option value="hold">
+                                            Hold for review
+                                        </option>
+                                        <option value="reject">Reject</option>
+                                    </select>
+                                </Field>
+                            </div>
+                            {[
+                                ['strengths', 'Key strengths'],
+                                ['concerns', 'Concerns or development areas'],
+                                ['comments', 'Additional interviewer comments'],
+                            ].map(([key, label]) => (
+                                <Field
+                                    key={key}
+                                    label={label}
+                                    error={
+                                        scoreForm.errors[
+                                            key as
+                                                | 'strengths'
+                                                | 'concerns'
+                                                | 'comments'
+                                        ]
+                                    }
+                                >
+                                    <textarea
+                                        className="control min-h-24 py-3"
+                                        value={
+                                            scoreForm.data[
+                                                key as
+                                                    | 'strengths'
+                                                    | 'concerns'
+                                                    | 'comments'
+                                            ]
+                                        }
+                                        onChange={(event) =>
+                                            scoreForm.setData(
+                                                key as
+                                                    | 'strengths'
+                                                    | 'concerns'
+                                                    | 'comments',
+                                                event.target.value,
+                                            )
+                                        }
+                                    />
+                                </Field>
+                            ))}
+                            <p className="rounded-2xl bg-blue-50 p-4 text-sm text-blue-800">
+                                Submitting this scorecard also marks the
+                                interview as completed. You can edit your own
+                                scorecard later if needed.
+                            </p>
+                        </div>
+                        <footer className="flex justify-end gap-3 border-t border-slate-200 bg-slate-50 px-6 py-4">
+                            <button
+                                type="button"
+                                onClick={() => setScoring(null)}
+                                className="h-11 rounded-xl border border-slate-300 px-5 font-bold text-slate-700"
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                disabled={scoreForm.processing}
+                                className="h-11 rounded-xl bg-red-700 px-6 font-bold text-white disabled:opacity-50"
+                            >
+                                {scoreForm.processing
+                                    ? 'Saving…'
+                                    : 'Submit scorecard'}
+                            </button>
+                        </footer>
+                    </form>
                 </div>
             )}
             <style>{`.control{height:3rem;width:100%;border-radius:.85rem;border:1px solid #cbd5e1;background:white;padding:0 .9rem;color:#0f172a;outline:none}.control:focus{border-color:#dc2626;box-shadow:0 0 0 3px #fee2e2}.control:disabled{background:#f1f5f9;color:#64748b}`}</style>

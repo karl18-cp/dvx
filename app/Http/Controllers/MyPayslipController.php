@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\AccountingEntry;
+use App\Services\SensitiveDataAccessService;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 
@@ -20,6 +21,7 @@ class MyPayslipController extends Controller
         $data = $request->validate(['entry' => ['nullable', 'integer', 'min:1']]);
         $entries = $this->entries($request);
         $selected = isset($data['entry']) ? (clone $entries)->whereKey($data['entry'])->firstOrFail()->id : null;
+        app(SensitiveDataAccessService::class)->record($request->user(), 'salary', 'list', AccountingEntry::class, $request->user(), 'My payslips');
 
         return Inertia::render('my-payslips', [
             'payslips' => $entries->orderByDesc('paid_at')->orderByDesc('id')->paginate(12, [
@@ -33,6 +35,7 @@ class MyPayslipController extends Controller
     {
         // Resolve within the current user's paid payroll, not a globally bound record.
         $record = $this->entries($request)->whereKey($entry)->firstOrFail();
+        app(SensitiveDataAccessService::class)->record($request->user(), 'salary', 'view', $record, $request->user(), 'Personal payslip details');
         $snapshot = $record->source_snapshot ?? [];
         $payroll = $snapshot['payroll'] ?? null;
         $lines = fn ($rows, $keys) => array_map(fn ($row) => array_intersect_key($row, array_flip($keys)), $rows);

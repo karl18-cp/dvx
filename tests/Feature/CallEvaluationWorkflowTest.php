@@ -134,6 +134,7 @@ class CallEvaluationWorkflowTest extends TestCase
         $first = UploadedFile::fake()->create('original-evaluation.docx', 100, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
 
         $this->actingAs($manager)->put(route('quality.evaluations.update', $evaluation), ['evaluation_document' => $first])->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('file_malware_scans', ['context' => 'call_evaluation_document', 'status' => 'clean']);
         $evaluation->refresh();
         $old = $evaluation->document_storage_key;
         $this->assertSame('original-evaluation.docx', $evaluation->document_original_filename);

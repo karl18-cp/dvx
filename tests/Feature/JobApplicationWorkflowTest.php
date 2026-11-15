@@ -18,13 +18,14 @@ class JobApplicationWorkflowTest extends TestCase
         Storage::fake('local');
         $resume = UploadedFile::fake()->create('resume.pdf', 120, 'application/pdf');
 
-        $this->post(route('applications.store'), $this->payload(['resume' => $resume]))->assertRedirect();
+        $this->post(route('applications.store'), $this->payload(['resume' => $resume]))->assertRedirect()->assertSessionHasNoErrors();
 
         $application = JobApplication::query()->firstOrFail();
         $this->assertSame('pending', $application->screening_status);
         $this->assertSame('pending', $application->interview_status);
         $this->assertSame('for_screening', $application->applicant_stage);
         Storage::disk('local')->assertExists($application->resume_path);
+        $this->assertDatabaseHas('file_malware_scans', ['context' => 'applicant_resume', 'status' => 'clean']);
     }
 
     public function test_resume_type_is_validated_and_public_cannot_access_management(): void

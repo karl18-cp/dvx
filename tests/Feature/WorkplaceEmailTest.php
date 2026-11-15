@@ -92,6 +92,73 @@ class WorkplaceEmailTest extends TestCase
         Mail::assertSent(WorkplaceUpdate::class, 1);
     }
 
+    public function test_daily_digest_combines_optional_notifications_and_waits_until_digest_time(): void
+    {
+        $person = $this->person();
+        $person->notificationPreference()->create(['email_delivery' => 'daily_digest']);
+        Announcement::create(['title' => 'First update', 'body' => 'First body', 'author_name' => 'Admin']);
+        Announcement::create(['title' => 'Second update', 'body' => 'Second body', 'author_name' => 'Admin']);
+
+        $service = app(WorkplaceEmailService::class);
+        $this->assertSame(1, $service->collect());
+        $this->assertDatabaseCount('workplace_email_deliveries', 1);
+        Queue::assertNothingPushed();
+
+        $this->travelTo(CarbonImmutable::parse('2026-09-28 18:01', 'Asia/Manila'));
+        $service->dispatchPending();
+        Queue::assertPushed(SendWorkplaceEmail::class, 1);
+        $this->sendAll();
+        $this->assertDatabaseHas('workplace_email_deliveries', ['kind' => 'daily_digest', 'status' => 'sent']);
+        Mail::assertSent(WorkplaceUpdate::class, 1);
+        $mail = Mail::sent(WorkplaceUpdate::class)->first();
+        $this->assertTrue($mail->hasTo($person->email));
+        $this->assertStringContainsString('daily digest', $mail->heading);
+        $this->assertStringContainsString('First update', $mail->body);
+        $this->assertStringContainsString('Second update', $mail->body);
+    }
+
+    public function test_in_system_only_suppresses_optional_email_but_mandatory_sanction_is_sent(): void
+    {
+        $person = $this->person();
+        $person->notificationPreference()->create(['email_delivery' => 'in_system_only']);
+        Announcement::create(['title' => 'Optional update', 'body' => 'Body', 'author_name' => 'Admin']);
+        EmployeeSanction::create([
+            'request_id' => Str::uuid(), 'employee_id' => $person->id, 'issued_by' => $person->id,
+            'employee_name' => $person->name, 'employee_role' => 'agent', 'issuer_name' => $person->name,
+            'sanction_name' => 'Attendance', 'punishment' => 'Written warning',
+        ]);
+
+        app(WorkplaceEmailService::class)->collect();
+        $this->assertDatabaseCount('workplace_email_deliveries', 1);
+        $this->sendAll();
+        Mail::assertSent(WorkplaceUpdate::class, fn ($mail) => $mail->hasTo($person->email) && str_contains($mail->heading, 'Sanction'));
+        Mail::assertSent(WorkplaceUpdate::class, 1);
+    }
+
+    public function test_quiet_hours_delay_optional_email_but_not_mandatory_notice(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-09-28 23:00', 'Asia/Manila'));
+        config(['workplace-email.start_at' => now()->subDay()->utc()->toIso8601String()]);
+        $person = $this->person();
+        $person->notificationPreference()->create([
+            'email_delivery' => 'immediate', 'quiet_hours_enabled' => true,
+            'quiet_start' => '22:00', 'quiet_end' => '07:00',
+        ]);
+        Announcement::create(['title' => 'Optional update', 'body' => 'Body', 'author_name' => 'Admin']);
+        EmployeeSanction::create([
+            'request_id' => Str::uuid(), 'employee_id' => $person->id, 'issued_by' => $person->id,
+            'employee_name' => $person->name, 'employee_role' => 'agent', 'issuer_name' => $person->name,
+            'sanction_name' => 'Conduct', 'punishment' => 'Written warning',
+        ]);
+
+        app(WorkplaceEmailService::class)->collect();
+        $this->assertSame(1, WorkplaceEmailDelivery::whereNull('not_before')->count());
+        $this->assertSame(1, WorkplaceEmailDelivery::whereNotNull('not_before')->count());
+        $this->sendAll();
+        Mail::assertSent(WorkplaceUpdate::class, 1);
+        Mail::assertNotSent(WorkplaceUpdate::class, fn ($mail) => str_contains($mail->heading, 'Optional'));
+    }
+
     public function test_deleted_alerts_deactivated_users_and_placeholder_emails_are_skipped(): void
     {
         $active = $this->person();

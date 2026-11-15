@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Settings\NotificationPreferenceController;
 use App\Http\Controllers\Settings\ProfileController;
 use App\Http\Controllers\Settings\ProfilePhotoController;
 use App\Http\Controllers\Settings\SecurityController;
@@ -14,6 +15,8 @@ Route::middleware(['auth'])->group(function () {
     Route::post('settings/profile/photo', [ProfilePhotoController::class, 'store'])->middleware('throttle:10,1')->name('profile-photo.store');
     Route::delete('settings/profile/photo', [ProfilePhotoController::class, 'destroy'])->name('profile-photo.destroy');
     Route::get('users/{user}/photo', [ProfilePhotoController::class, 'show'])->name('profile-photo.show');
+    Route::get('settings/notifications', [NotificationPreferenceController::class, 'edit'])->name('notification-preferences.edit');
+    Route::put('settings/notifications', [NotificationPreferenceController::class, 'update'])->name('notification-preferences.update');
 });
 
 Route::middleware(['auth', 'verified'])->group(function () {

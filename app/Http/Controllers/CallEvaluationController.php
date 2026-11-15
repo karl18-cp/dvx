@@ -8,9 +8,11 @@ use App\Models\CallEvaluationScorecard;
 use App\Models\Campaign;
 use App\Models\Team;
 use App\Models\User;
+use App\Services\CallEvaluationEmployeeTeams;
 use App\Services\CallEvaluationScoringService;
 use App\Services\CallEvaluationSnapshotService;
 use App\Services\EvaluationCoachingService;
+use App\Services\FileMalwareScanner;
 use App\Services\QaAccessService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -154,6 +156,7 @@ class CallEvaluationController extends Controller
         abort_unless($evaluation->storage_disk && $evaluation->storage_key, 404);
         $disk = Storage::disk($evaluation->storage_disk);
         abort_unless($disk->exists($evaluation->storage_key), 404);
+        app(FileMalwareScanner::class)->assertStoredFileSafe($evaluation->storage_disk, $evaluation->storage_key, 'call_evaluation_recording', $request->user(), $evaluation);
 
         return response()->file($disk->path($evaluation->storage_key), ['Content-Type' => $evaluation->mime_type, 'Content-Disposition' => 'inline; filename="recording"', 'Cache-Control' => 'private, no-store']);
     }
@@ -165,6 +168,7 @@ class CallEvaluationController extends Controller
         abort_unless($evaluation->document_storage_disk && $evaluation->document_storage_key, 404);
         $disk = Storage::disk($evaluation->document_storage_disk);
         abort_unless($disk->exists($evaluation->document_storage_key), 404);
+        app(FileMalwareScanner::class)->assertStoredFileSafe($evaluation->document_storage_disk, $evaluation->document_storage_key, 'call_evaluation_document', $request->user(), $evaluation);
 
         return response()->download($disk->path($evaluation->document_storage_key), $evaluation->document_original_filename ?: 'call-evaluation.docx', ['Content-Type' => $evaluation->document_mime_type, 'Cache-Control' => 'private, no-store']);
     }
@@ -192,7 +196,7 @@ class CallEvaluationController extends Controller
             ->with(['teamMembership.team.campaign:id,name', 'ledTeamAssignments.team.campaign:id,name'])
             ->orderBy('name')->get(['id', 'name', 'username', 'role'])
             ->each(function (User $employee) {
-                $employee->setAttribute('evaluation_teams', app(\App\Services\CallEvaluationEmployeeTeams::class)->forEmployee($employee)
+                $employee->setAttribute('evaluation_teams', app(CallEvaluationEmployeeTeams::class)->forEmployee($employee)
                     ->map(fn ($team) => ['id' => $team->id, 'name' => $team->name, 'campaign' => ['id' => $team->campaign->id, 'name' => $team->campaign->name]]));
             });
     }
@@ -213,6 +217,7 @@ class CallEvaluationController extends Controller
         if (! $file) {
             return;
         }
+        app(FileMalwareScanner::class)->scanUpload($file, 'call_evaluation_recording', $request->user(), 'recording');
         $disk = config('call-evaluations.recording_disk');
         $old = [$evaluation->storage_disk, $evaluation->storage_key];
         $key = $file->store("call-evaluations/{$evaluation->id}", $disk);
@@ -230,6 +235,7 @@ class CallEvaluationController extends Controller
         if (! $file) {
             return;
         }
+        app(FileMalwareScanner::class)->scanUpload($file, 'call_evaluation_document', $request->user(), 'evaluation_document');
         $disk = config('call-evaluations.recording_disk');
         $old = [$evaluation->document_storage_disk, $evaluation->document_storage_key];
         $key = $file->store("call-evaluations/{$evaluation->id}/documents", $disk);

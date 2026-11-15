@@ -6,6 +6,7 @@ use App\Models\EmployeeBankAccount;
 use App\Models\User;
 use App\Services\AccountingService;
 use App\Services\AuditLogService;
+use App\Services\SensitiveDataAccessService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
@@ -21,6 +22,7 @@ class EmployeeBankAccountController extends Controller
             ->when($data['search'] ?? null, fn ($q, $v) => $q->whereHas('employee', fn ($u) => $u->where(fn ($names) => $names->where('name', 'like', '%'.$v.'%')->orWhere('username', 'like', '%'.$v.'%'))))
             ->when($data['party_type'] ?? null, fn ($q, $v) => $q->whereIn('party_type', $v === 'both' ? ['both'] : [$v, 'both']))
             ->latest('id')->paginate(20);
+        $accounts->getCollection()->each(fn (EmployeeBankAccount $account) => app(SensitiveDataAccessService::class)->record($request->user(), 'bank_information', 'list', $account, $account->employee, 'Masked bank-account register'));
         $accounts->through(fn ($account) => [...$account->toArray(), 'masked_number' => '•••• '.substr($account->account_number, -4)]);
 
         return response()->json(['accounts' => $accounts, 'employees' => User::whereNotNull('username')->orderBy('name')->get(['id', 'name', 'username'])])->header('Cache-Control', 'private, no-store');
@@ -30,6 +32,8 @@ class EmployeeBankAccountController extends Controller
     {
         $service->authorize($request->user());
         $this->audit($request, $bankAccount, 'Bank information viewed');
+        $bankAccount->loadMissing('employee');
+        app(SensitiveDataAccessService::class)->record($request->user(), 'bank_information', 'view', $bankAccount, $bankAccount->employee, 'Unmasked bank-account details');
 
         return response()->json($bankAccount->makeVisible(['account_holder', 'account_number', 'notes']))->header('Cache-Control', 'private, no-store');
     }

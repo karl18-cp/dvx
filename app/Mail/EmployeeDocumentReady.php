@@ -3,6 +3,7 @@
 namespace App\Mail;
 
 use App\Models\EmployeeDocumentRequest;
+use App\Services\FileMalwareScanner;
 use Illuminate\Bus\Queueable;
 use Illuminate\Mail\Mailable;
 use Illuminate\Mail\Mailables\Attachment;
@@ -28,6 +29,8 @@ class EmployeeDocumentReady extends Mailable
 
     public function attachments(): array
     {
+        app(FileMalwareScanner::class)->assertStoredFileSafe($this->documentRequest->file_disk, $this->documentRequest->file_path, 'employee_document_email', target: $this->documentRequest);
+
         return [Attachment::fromStorageDisk($this->documentRequest->file_disk, $this->documentRequest->file_path)
             ->as($this->documentRequest->original_filename)->withMime($this->documentRequest->mime_type)];
     }

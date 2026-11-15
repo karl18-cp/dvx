@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\InterviewAppointment;
 use App\Models\InterviewAppointmentEvent;
+use App\Models\InterviewScorecard;
 use App\Models\JobApplication;
 use App\Models\User;
 use App\Services\AssessmentNotificationService;
@@ -25,19 +26,22 @@ class InterviewScheduleController extends Controller
 
     public function index(Request $request)
     {
-        $this->manager($request);
+        $actor = $request->user()->fresh();
+        $canManage = $actor?->hasPermission('recruitment.manage') ?? false;
+        abort_unless($actor && ($canManage || InterviewAppointment::query()->where('interviewer_id', $actor->id)->exists()), 403);
         $data = $request->validate(['month' => ['nullable', 'date_format:Y-m'], 'status' => ['nullable', Rule::in([...self::ACTIVE_STATUSES, 'completed', 'no_show', 'cancelled'])]]);
         $month = isset($data['month']) ? CarbonImmutable::createFromFormat('Y-m', $data['month'], 'Asia/Manila') : CarbonImmutable::now('Asia/Manila');
         $from = $month->startOfMonth()->startOfDay()->utc();
         $to = $month->endOfMonth()->endOfDay()->utc();
-        $appointments = InterviewAppointment::query()->with(['application:id,first_name,last_name,email,phone,position,applicant_stage', 'interviewer:id,name,email,role', 'events.actor:id,name'])
+        $appointments = InterviewAppointment::query()->with(['application:id,first_name,last_name,email,phone,position,applicant_stage', 'interviewer:id,name,email,role', 'events.actor:id,name', 'scorecards.interviewer:id,name'])
+            ->when(! $canManage, fn ($query) => $query->where('interviewer_id', $actor->id))
             ->whereBetween('starts_at', [$from, $to])->when($data['status'] ?? null, fn ($query, $status) => $query->where('status', $status))
             ->orderBy('starts_at')->get()->map(fn (InterviewAppointment $appointment) => $this->row($appointment));
 
         return Inertia::render('interview-calendar', [
             'appointments' => $appointments,
-            'applicants' => JobApplication::query()->whereIn('applicant_stage', ['for_screening', 'for_final_interview'])->orderBy('first_name')->get(['id', 'first_name', 'last_name', 'email', 'position', 'applicant_stage']),
-            'interviewers' => User::query()->where('status', 'active')->whereIn('role', ['admin', 'manager', 'qa_admin', 'team_leader'])->orderBy('name')->get(['id', 'name', 'email', 'role']),
+            'applicants' => $canManage ? JobApplication::query()->whereIn('applicant_stage', ['for_screening', 'for_final_interview'])->orderBy('first_name')->get(['id', 'first_name', 'last_name', 'email', 'position', 'applicant_stage']) : [],
+            'interviewers' => $canManage ? User::query()->where('status', 'active')->whereIn('role', ['admin', 'manager', 'qa_admin', 'team_leader'])->orderBy('name')->get(['id', 'name', 'email', 'role']) : [],
             'month' => $month->format('Y-m'), 'status' => $data['status'] ?? '',
             'summary' => [
                 'scheduled' => $appointments->whereIn('status', self::ACTIVE_STATUSES)->count(),
@@ -46,6 +50,8 @@ class InterviewScheduleController extends Controller
                 'needs_invite' => $appointments->filter(fn ($item) => $item['applicant_invite_status'] !== 'sent' || $item['interviewer_invite_status'] !== 'sent')->count(),
             ],
             'emailConfigured' => app(RecruitmentEmailService::class)->configured(),
+            'viewerId' => $request->user()->id,
+            'canManage' => $canManage,
         ]);
     }
 
@@ -161,6 +167,53 @@ class InterviewScheduleController extends Controller
         return back()->with('success', $this->emailMessage('Calendar invitation retried.', $result));
     }
 
+    public function scorecard(Request $request, InterviewAppointment $appointment, AuditLogService $audit)
+    {
+        $actor = $request->user()->fresh();
+        abort_unless($actor && ($actor->hasPermission('recruitment.manage') || $appointment->interviewer_id === $actor->id), 403);
+        abort_if(in_array($appointment->status, ['cancelled', 'no_show'], true), 422, 'A cancelled or no-show interview cannot be scored.');
+
+        $data = $request->validate([
+            'communication_score' => ['required', 'integer', 'between:1,5'],
+            'experience_score' => ['required', 'integer', 'between:1,5'],
+            'english_proficiency_score' => ['required', 'integer', 'between:1,5'],
+            'technical_ability_score' => ['required', 'integer', 'between:1,5'],
+            'cultural_fit_score' => ['required', 'integer', 'between:1,5'],
+            'recommendation' => ['required', Rule::in(['advance', 'hold', 'reject'])],
+            'strengths' => ['nullable', 'string', 'max:3000'],
+            'concerns' => ['nullable', 'string', 'max:3000'],
+            'comments' => ['nullable', 'string', 'max:5000'],
+        ]);
+
+        $average = collect([
+            $data['communication_score'], $data['experience_score'], $data['english_proficiency_score'],
+            $data['technical_ability_score'], $data['cultural_fit_score'],
+        ])->avg();
+
+        $scorecard = DB::transaction(function () use ($appointment, $actor, $data, $average, $audit) {
+            $scorecard = InterviewScorecard::updateOrCreate(
+                ['interview_appointment_id' => $appointment->id, 'interviewer_id' => $actor->id],
+                [...$data, 'average_score' => round($average, 2), 'submitted_at' => now()],
+            );
+            if (in_array($appointment->status, self::ACTIVE_STATUSES, true)) {
+                $appointment->update(['status' => 'completed', 'updated_by' => $actor->id]);
+                InterviewAppointmentEvent::create([
+                    'interview_appointment_id' => $appointment->id, 'event_type' => 'completed',
+                    'previous_starts_at' => $appointment->starts_at, 'previous_ends_at' => $appointment->ends_at,
+                    'notes' => 'Interview scorecard submitted.', 'actor_id' => $actor->id,
+                ]);
+            }
+            $audit->record($actor, 'recruitment', 'Interview scorecard submitted', $scorecard, metadata: [
+                'appointment_id' => $appointment->id, 'application_id' => $appointment->job_application_id,
+                'average_score' => round($average, 2), 'recommendation' => $data['recommendation'],
+            ]);
+
+            return $scorecard;
+        });
+
+        return back()->with('success', $scorecard->wasRecentlyCreated ? 'Interview scorecard submitted.' : 'Interview scorecard updated.');
+    }
+
     private function validated(Request $request): array
     {
         return $request->validate([
@@ -208,6 +261,10 @@ class InterviewScheduleController extends Controller
             ...$appointment->only(['id', 'job_application_id', 'interviewer_id', 'interview_type', 'timezone', 'location', 'meeting_url', 'status', 'calendar_sequence', 'reschedule_count', 'notes', 'applicant_invite_status', 'interviewer_invite_status', 'invited_at', 'last_invite_attempt_at']),
             'starts_at' => $appointment->starts_at->toIso8601String(), 'ends_at' => $appointment->ends_at->toIso8601String(),
             'application' => $appointment->application, 'interviewer' => $appointment->interviewer,
+            'scorecards' => $appointment->scorecards->map(fn (InterviewScorecard $scorecard) => [
+                ...$scorecard->only(['id', 'interviewer_id', 'communication_score', 'experience_score', 'english_proficiency_score', 'technical_ability_score', 'cultural_fit_score', 'average_score', 'recommendation', 'strengths', 'concerns', 'comments']),
+                'submitted_at' => $scorecard->submitted_at->toIso8601String(), 'interviewer_name' => $scorecard->interviewer->name,
+            ]),
             'events' => $appointment->events->map(fn ($event) => [...$event->only(['id', 'event_type', 'previous_starts_at', 'previous_ends_at', 'new_starts_at', 'new_ends_at', 'notes', 'created_at']), 'actor_name' => $event->actor?->name]),
         ];
     }

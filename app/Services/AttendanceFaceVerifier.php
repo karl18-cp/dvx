@@ -14,6 +14,7 @@ class AttendanceFaceVerifier
         if (! $credential || $credential->model_version !== config('face.model_version')) {
             throw ValidationException::withMessages(['face' => 'Your account needs a compatible face enrollment from an administrator.']);
         }
+        app(SensitiveDataAccessService::class)->record($user, 'biometric', 'system_verification', $credential, $user, 'Attendance face verification');
         $process = new Process([config('face.node_binary'), base_path('scripts/verify-attendance-face.cjs')], base_path(), null, json_encode([
             'frames' => $frames, 'descriptor' => $credential->encrypted_descriptor, 'direction' => $direction,
             'minimumSimilarity' => config('face.minimum_similarity'), 'minimumLiveness' => config('face.minimum_liveness'),

@@ -126,6 +126,26 @@ class User extends Authenticatable implements PasskeyUser
         return $this->hasOne(EmployeeClearance::class);
     }
 
+    public function notificationPreference(): HasOne
+    {
+        return $this->hasOne(UserNotificationPreference::class);
+    }
+
+    public function recognitionAwards(): HasMany
+    {
+        return $this->hasMany(RecognitionAward::class, 'recipient_id');
+    }
+
+    public function helpDeskTickets(): HasMany
+    {
+        return $this->hasMany(HelpDeskTicket::class, 'requester_id');
+    }
+
+    public function companyAssetAssignments(): HasMany
+    {
+        return $this->hasMany(CompanyAssetAssignment::class, 'employee_id');
+    }
+
     public function documentRequests(): HasMany
     {
         return $this->hasMany(EmployeeDocumentRequest::class);

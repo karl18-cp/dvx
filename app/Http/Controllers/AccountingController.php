@@ -10,6 +10,7 @@ use App\Services\AccountingService;
 use App\Services\AuditLogService;
 use App\Services\PayrollAttendanceService;
 use App\Services\PayslipPdfService;
+use App\Services\SensitiveDataAccessService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
@@ -32,10 +33,12 @@ class AccountingController extends Controller
             ->when($filters['status'] ?? null, fn ($q, $v) => $q->where('status', $v))
             ->when($filters['kind'] ?? null, fn ($q, $v) => $q->where('kind', $v))
             ->when($filters['search'] ?? null, fn ($q, $v) => $q->whereHas('employee', fn ($u) => $u->where(fn ($names) => $names->where('name', 'like', '%'.$v.'%')->orWhere('username', 'like', '%'.$v.'%'))));
+        $entries = $query->latest()->paginate(20, ['id', 'user_id', 'kind', 'description', 'period_start', 'period_end', 'gross_cents', 'deduction_cents', 'net_cents', 'status', 'paid_at', 'correction_type', 'correction_direction', 'parent_entry_id'])->withQueryString();
+        $entries->getCollection()->each(fn (AccountingEntry $entry) => app(SensitiveDataAccessService::class)->record($request->user(), 'salary', 'list', $entry, $entry->employee, 'Accounting payroll register', ['section' => $section ?? 'admin']));
 
         return Inertia::render('accounting', [
             'section' => $section,
-            'entries' => $query->latest()->paginate(20, ['id', 'user_id', 'kind', 'description', 'period_start', 'period_end', 'gross_cents', 'deduction_cents', 'net_cents', 'status', 'paid_at', 'correction_type', 'correction_direction', 'parent_entry_id'])->withQueryString(),
+            'entries' => $entries,
             'summary' => collect(['draft', 'for_review', 'approved', 'locked', 'paid'])->mapWithKeys(fn ($status) => [$status => (int) AccountingEntry::where('status', $status)->sum('net_cents')]),
             'employees' => User::where('role', '!=', 'trainee')->whereNotNull('username')->orderBy('name')->get(['id', 'name', 'username', 'status']),
             'contractEmployees' => User::whereNotNull('username')->orderBy('name')->get(['id', 'name', 'username', 'role', 'status']),
@@ -96,6 +99,8 @@ class AccountingController extends Controller
     public function show(Request $request, AccountingEntry $entry, AccountingService $service)
     {
         $service->authorize($request->user());
+        $entry->loadMissing('employee');
+        app(SensitiveDataAccessService::class)->record($request->user(), 'salary', 'view', $entry, $entry->employee, 'Payroll entry details');
 
         return response()->json($entry->load(['employee:id,name,username,email,role', 'creator:id,name', 'submitter:id,name', 'approver:id,name', 'locker:id,name', 'payer:id,name', 'voider:id,name', 'parentEntry:id,description,status,net_cents']))->header('Cache-Control', 'private, no-store');
     }

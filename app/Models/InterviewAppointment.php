@@ -37,4 +37,9 @@ class InterviewAppointment extends Model
     {
         return $this->hasMany(InterviewAppointmentEvent::class)->latest('id');
     }
+
+    public function scorecards(): HasMany
+    {
+        return $this->hasMany(InterviewScorecard::class);
+    }
 }

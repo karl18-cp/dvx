@@ -16,6 +16,8 @@ use Illuminate\Support\Facades\Mail;
 
 class WorkplaceEmailService
 {
+    private const MANDATORY_TYPES = ['sanction', 'payroll', 'payslip', 'accounting_payment', 'payroll_adjustment', 'backpay'];
+
     public function start(): ?CarbonImmutable
     {
         return config('workplace-email.enabled') && config('workplace-email.start_at')
@@ -33,7 +35,7 @@ class WorkplaceEmailService
                 app(WorkplaceNotificationService::class)->sync($user);
                 AssessmentNotification::where('recipient_id', $user->id)->where('created_at', '>=', $start)->chunkById(100, function ($items) use ($user, &$created) {
                     foreach ($items as $item) {
-                        $created += $this->record($user, 'notification:'.$item->deduplication_key, 'notification', [], $item->id);
+                        $created += $this->recordNotification($user, $item);
                     }
                 });
             }
@@ -51,9 +53,21 @@ class WorkplaceEmailService
         $created = 0;
         User::where('status', 'active')->whereIn('role', ['admin', 'team_leader', 'agent'])->chunkById(50, function ($users) use (&$created) {
             foreach ($users as $user) {
+                $mode = $this->preference($user)->email_delivery;
+                if ($mode === 'in_system_only') {
+                    continue;
+                }
                 $messages = $this->unreadMessages($user);
                 if ($last = (clone $messages)->max('id')) {
-                    $created += $this->record($user, 'chat:'.$last, 'chat', ['last_id' => $last]);
+                    $notBefore = $mode === 'immediate' ? $this->quietEnd($user) : $this->nextDigest($mode);
+                    $key = $mode === 'immediate' ? 'chat:'.$last : 'chat:'.$mode.':'.$notBefore->toIso8601String();
+                    $delivery = WorkplaceEmailDelivery::firstOrCreate(['event_key' => hash('sha256', $user->id.':'.$key)], [
+                        'recipient_id' => $user->id, 'kind' => 'chat', 'payload' => ['last_id' => $last], 'not_before' => $notBefore,
+                    ]);
+                    if (! $delivery->wasRecentlyCreated && in_array($delivery->status, ['pending', 'failed'], true) && $last > ($delivery->payload['last_id'] ?? 0)) {
+                        $delivery->update(['payload' => ['last_id' => $last]]);
+                    }
+                    $created += (int) $delivery->wasRecentlyCreated;
                 }
             }
         });
@@ -71,7 +85,9 @@ class WorkplaceEmailService
         $created = 0;
         User::where('status', 'active')->whereIn('role', ['admin', 'team_leader', 'agent'])->chunkById(50, function ($users) use ($end, &$created) {
             foreach ($users as $user) {
-                $created += $this->record($user, 'ranking:'.$end->toDateString(), 'ranking', ['end' => $end->toIso8601String()]);
+                if ($this->preference($user)->email_delivery !== 'in_system_only') {
+                    $created += $this->record($user, 'ranking:'.$end->toDateString(), 'ranking', ['end' => $end->toIso8601String()], null, $this->quietEnd($user));
+                }
             }
         });
         $this->dispatchPending();
@@ -79,16 +95,48 @@ class WorkplaceEmailService
         return $created;
     }
 
-    private function record(User $user, string $key, string $kind, array $payload, ?int $notificationId = null): int
+    private function record(User $user, string $key, string $kind, array $payload, ?int $notificationId = null, ?CarbonImmutable $notBefore = null): int
     {
         return (int) WorkplaceEmailDelivery::firstOrCreate(['event_key' => hash('sha256', $user->id.':'.$key)], [
-            'recipient_id' => $user->id, 'notification_id' => $notificationId, 'kind' => $kind, 'payload' => $payload,
+            'recipient_id' => $user->id, 'notification_id' => $notificationId, 'kind' => $kind, 'payload' => $payload, 'not_before' => $notBefore,
         ])->wasRecentlyCreated;
+    }
+
+    private function recordNotification(User $user, AssessmentNotification $notification): int
+    {
+        if ($this->mandatory($notification)) {
+            return $this->record($user, 'notification:'.$notification->deduplication_key, 'notification', [], $notification->id);
+        }
+        $mode = $this->preference($user)->email_delivery;
+        if ($mode === 'in_system_only') {
+            return 0;
+        }
+        if ($mode === 'immediate') {
+            return $this->record($user, 'notification:'.$notification->deduplication_key, 'notification', [], $notification->id, $this->quietEnd($user));
+        }
+
+        return $this->recordDigest($user, $notification, $mode);
+    }
+
+    private function recordDigest(User $user, AssessmentNotification $notification, string $mode): int
+    {
+        $due = $this->nextDigest($mode);
+        $key = hash('sha256', $user->id.':digest:'.$mode.':'.$due->toIso8601String());
+        $delivery = WorkplaceEmailDelivery::firstOrCreate(['event_key' => $key], [
+            'recipient_id' => $user->id, 'kind' => $mode, 'payload' => ['notification_ids' => []], 'not_before' => $due,
+        ]);
+        if ($delivery->wasRecentlyCreated || in_array($delivery->status, ['pending', 'failed'], true)) {
+            $ids = collect($delivery->payload['notification_ids'] ?? [])->push($notification->id)->unique()->values()->all();
+            $delivery->update(['payload' => ['notification_ids' => $ids], 'not_before' => $due]);
+        }
+
+        return (int) $delivery->wasRecentlyCreated;
     }
 
     public function dispatchPending(): void
     {
         WorkplaceEmailDelivery::whereIn('status', ['pending', 'failed'])->where('attempts', '<', 3)
+            ->where(fn ($query) => $query->whereNull('not_before')->orWhere('not_before', '<=', now()))
             ->where(fn ($q) => $q->whereNull('queued_at')->orWhere('queued_at', '<', now()->subMinutes(30)))
             ->chunkById(100, function ($items) {
                 foreach ($items as $item) {
@@ -119,6 +167,9 @@ class WorkplaceEmailService
         DB::transaction(function () use ($id, &$failed) {
             $delivery = WorkplaceEmailDelivery::whereKey($id)->lockForUpdate()->first();
             if (! $delivery || in_array($delivery->status, ['sent', 'skipped']) || $delivery->attempts >= 3) {
+                return;
+            }
+            if ($delivery->not_before?->isFuture()) {
                 return;
             }
             $user = User::find($delivery->recipient_id);
@@ -164,10 +215,30 @@ class WorkplaceEmailService
             if ($item->assignment_id && ! AssessmentAssignment::whereKey($item->assignment_id)->where('employee_id', $user->id)->exists()) {
                 return null;
             }
+            if (! $this->mandatory($item) && $this->preference($user)->email_delivery !== 'immediate') {
+                return null;
+            }
 
             return [$item->title, $item->message];
         }
+        if (in_array($delivery->kind, ['daily_digest', 'weekly_digest'], true)) {
+            if ($this->preference($user)->email_delivery !== $delivery->kind) {
+                return null;
+            }
+            $items = AssessmentNotification::query()->where('recipient_id', $user->id)
+                ->whereIn('id', $delivery->payload['notification_ids'] ?? [])->oldest()->get();
+            if ($items->isEmpty()) {
+                return null;
+            }
+            $label = $delivery->kind === 'daily_digest' ? 'daily' : 'weekly';
+            $body = $items->map(fn (AssessmentNotification $item) => "• {$item->title}\n{$item->message}")->implode("\n\n");
+
+            return ["Your Divertex {$label} digest", $body];
+        }
         if (! in_array($user->role, ['admin', 'team_leader', 'agent'])) {
+            return null;
+        }
+        if ($this->preference($user)->email_delivery === 'in_system_only') {
             return null;
         }
         if ($delivery->kind === 'ranking') {
@@ -181,6 +252,50 @@ class WorkplaceEmailService
         }
 
         return null;
+    }
+
+    private function preference(User $user)
+    {
+        return $user->relationLoaded('notificationPreference')
+            ? ($user->notificationPreference ?? $user->notificationPreference()->make())
+            : $user->notificationPreference()->firstOrNew();
+    }
+
+    private function mandatory(AssessmentNotification $notification): bool
+    {
+        return in_array($notification->type, self::MANDATORY_TYPES, true);
+    }
+
+    private function nextDigest(string $mode): CarbonImmutable
+    {
+        $now = CarbonImmutable::now(config('workplace-email.timezone'));
+        if ($mode === 'daily_digest') {
+            $due = $now->setTime(18, 0);
+
+            return ($due->isFuture() ? $due : $due->addDay())->utc();
+        }
+        $due = $now->startOfWeek()->setTime(9, 0);
+
+        return ($due->isFuture() ? $due : $due->addWeek())->utc();
+    }
+
+    private function quietEnd(User $user): ?CarbonImmutable
+    {
+        $preference = $this->preference($user);
+        if (! $preference->quiet_hours_enabled) {
+            return null;
+        }
+        $now = CarbonImmutable::now($preference->timezone);
+        $start = $now->startOfDay()->setTimeFromTimeString($preference->quiet_start);
+        $end = $now->startOfDay()->setTimeFromTimeString($preference->quiet_end);
+        if ($start->lt($end)) {
+            return $now->betweenIncluded($start, $end) ? $end->utc() : null;
+        }
+        if ($now->gte($start)) {
+            return $end->addDay()->utc();
+        }
+
+        return $now->lte($end) ? $end->utc() : null;
     }
 
     private function unreadMessages(User $user)

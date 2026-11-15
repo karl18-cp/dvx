@@ -15,6 +15,8 @@ import {
     Gamepad2,
     HardDriveDownload,
     HeartPulse,
+    LifeBuoy,
+    Laptop,
     Inbox,
     Layers3,
     LayoutDashboard,
@@ -25,10 +27,12 @@ import {
     Presentation,
     ReceiptText,
     ShieldCheck,
+    ScanEye,
     ScrollText,
     Calculator,
     Settings,
     Trophy,
+    Award,
     Target,
     UserCircle,
     UserRoundPlus,
@@ -493,6 +497,81 @@ export function AppSidebar() {
                             ).split('?')[0]
                         }
                     />
+                    {can('directory.view') && (
+                        <SidebarItem
+                            item={{
+                                label: 'Company Directory',
+                                icon: UsersRound,
+                                href: '/directory',
+                            }}
+                            currentUrl={
+                                (
+                                    page.props.navigation?.currentPath ??
+                                    page.url
+                                ).split('?')[0]
+                            }
+                        />
+                    )}
+                    {can('recognition.view') && (
+                        <SidebarItem
+                            item={{
+                                label: 'Recognition & Rewards',
+                                icon: Award,
+                                href: '/recognition',
+                            }}
+                            currentUrl={
+                                (
+                                    page.props.navigation?.currentPath ??
+                                    page.url
+                                ).split('?')[0]
+                            }
+                        />
+                    )}
+                    {can('help_desk.view') && (
+                        <SidebarItem
+                            item={{
+                                label: 'Internal Help Desk',
+                                icon: LifeBuoy,
+                                href: '/help-desk',
+                            }}
+                            currentUrl={
+                                (
+                                    page.props.navigation?.currentPath ??
+                                    page.url
+                                ).split('?')[0]
+                            }
+                        />
+                    )}
+                    {can('assets.view') && (
+                        <SidebarItem
+                            item={{
+                                label: 'Company Assets',
+                                icon: Laptop,
+                                href: '/assets',
+                            }}
+                            currentUrl={
+                                (
+                                    page.props.navigation?.currentPath ??
+                                    page.url
+                                ).split('?')[0]
+                            }
+                        />
+                    )}
+                    {can('sensitive_access.view') && (
+                        <SidebarItem
+                            item={{
+                                label: 'Sensitive Access',
+                                icon: ScanEye,
+                                href: '/sensitive-data-access',
+                            }}
+                            currentUrl={
+                                (
+                                    page.props.navigation?.currentPath ??
+                                    page.url
+                                ).split('?')[0]
+                            }
+                        />
+                    )}
                     {isAccounting && can('attendance.view') && (
                         <SidebarItem
                             item={{

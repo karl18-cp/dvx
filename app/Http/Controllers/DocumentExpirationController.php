@@ -8,6 +8,7 @@ use App\Models\JobApplication;
 use App\Models\User;
 use App\Services\AuditLogService;
 use App\Services\DocumentExpirationService;
+use App\Services\FileMalwareScanner;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
@@ -75,6 +76,7 @@ class DocumentExpirationController extends Controller
         $path = null;
         try {
             if ($request->hasFile('document')) {
+                app(FileMalwareScanner::class)->scanUpload($request->file('document'), 'compliance_document', $actor, 'document');
                 $path = $request->file('document')->store('compliance-documents', 'local');
             }
             $document = ComplianceDocument::create([...$this->attributes($data), ...$this->fileAttributes($request, $path), 'created_by' => $actor->id, 'updated_by' => $actor->id]);
@@ -97,6 +99,7 @@ class DocumentExpirationController extends Controller
         $newPath = null;
         try {
             if ($request->hasFile('document')) {
+                app(FileMalwareScanner::class)->scanUpload($request->file('document'), 'compliance_document', $actor, 'document');
                 $newPath = $request->file('document')->store('compliance-documents', 'local');
             }
             $before = $document->only(['subject_type', 'user_id', 'job_application_id', 'document_type', 'title', 'expires_at', 'status']);
@@ -125,16 +128,18 @@ class DocumentExpirationController extends Controller
 
     public function download(Request $request, ComplianceDocument $document): StreamedResponse
     {
-        $this->manager($request);
+        $actor = $this->manager($request);
         abort_unless($document->file_path && Storage::disk($document->file_disk)->exists($document->file_path), 404);
+        app(FileMalwareScanner::class)->assertStoredFileSafe($document->file_disk, $document->file_path, 'compliance_document', $actor, $document);
 
         return Storage::disk($document->file_disk)->download($document->file_path, $document->original_filename, ['Content-Type' => $document->mime_type, 'Cache-Control' => 'private, no-store', 'X-Content-Type-Options' => 'nosniff']);
     }
 
     public function contractDownload(Request $request, EmployeeContract $contract): StreamedResponse
     {
-        $this->manager($request);
+        $actor = $this->manager($request);
         abort_unless($contract->file_path && Storage::disk($contract->file_disk)->exists($contract->file_path), 404);
+        app(FileMalwareScanner::class)->assertStoredFileSafe($contract->file_disk, $contract->file_path, 'employee_contract', $actor, $contract);
 
         return Storage::disk($contract->file_disk)->download($contract->file_path, $contract->original_filename, ['Content-Type' => $contract->mime_type, 'Cache-Control' => 'private, no-store', 'X-Content-Type-Options' => 'nosniff']);
     }

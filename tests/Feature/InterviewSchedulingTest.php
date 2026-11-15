@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Mail\InterviewCalendarInvitation;
 use App\Models\InterviewAppointment;
 use App\Models\InterviewAppointmentEvent;
+use App\Models\InterviewScorecard;
 use App\Models\JobApplication;
 use App\Models\User;
 use App\Services\InterviewInvitationService;
@@ -118,6 +119,41 @@ class InterviewSchedulingTest extends TestCase
 
         $this->actingAs($agent)->get('/management/interview-calendar')->assertForbidden();
         $this->post('/management/interview-calendar', [])->assertForbidden();
+    }
+
+    public function test_assigned_interviewer_can_submit_and_update_a_structured_scorecard(): void
+    {
+        $admin = User::factory()->create(['role' => 'admin', 'status' => 'active']);
+        $interviewer = User::factory()->create(['role' => 'team_leader', 'status' => 'active']);
+        $other = User::factory()->create(['role' => 'agent', 'status' => 'active']);
+        $application = $this->application();
+        $start = CarbonImmutable::now('Asia/Manila')->addDay()->setTime(10, 0)->format('Y-m-d\TH:i');
+
+        $this->actingAs($admin)->post('/management/interview-calendar', [
+            'job_application_id' => $application->id, 'interviewer_id' => $interviewer->id,
+            'interview_type' => 'screening', 'starts_at' => $start, 'duration' => 60,
+        ])->assertSessionHasNoErrors();
+        $appointment = InterviewAppointment::sole();
+        $payload = [
+            'communication_score' => 5, 'experience_score' => 4, 'english_proficiency_score' => 5,
+            'technical_ability_score' => 3, 'cultural_fit_score' => 4, 'recommendation' => 'advance',
+            'strengths' => 'Clear and confident.', 'concerns' => 'Needs product training.', 'comments' => 'Strong applicant.',
+        ];
+
+        $this->actingAs($interviewer)->get('/management/interview-calendar')->assertOk();
+        $this->actingAs($other)->put("/management/interview-calendar/{$appointment->id}/scorecard", $payload)->assertForbidden();
+        $this->actingAs($interviewer)->put("/management/interview-calendar/{$appointment->id}/scorecard", $payload)->assertSessionHasNoErrors();
+
+        $scorecard = InterviewScorecard::sole();
+        $this->assertSame('4.20', $scorecard->average_score);
+        $this->assertSame('completed', $appointment->fresh()->status);
+        $this->assertDatabaseHas('activity_logs', ['category' => 'recruitment', 'action' => 'Interview scorecard submitted']);
+        $this->assertDatabaseHas('interview_appointment_events', ['interview_appointment_id' => $appointment->id, 'event_type' => 'completed']);
+
+        $payload['technical_ability_score'] = 5;
+        $this->put("/management/interview-calendar/{$appointment->id}/scorecard", $payload)->assertSessionHasNoErrors();
+        $this->assertSame(1, InterviewScorecard::count());
+        $this->assertSame('4.60', $scorecard->fresh()->average_score);
     }
 
     private function application(string $email = 'applicant@example.test'): JobApplication

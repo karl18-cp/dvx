@@ -8,6 +8,7 @@ use App\Models\AssessmentSkill;
 use App\Models\Campaign;
 use App\Models\TrainingLibraryMaterial;
 use App\Services\AssessmentMediaStorage;
+use App\Services\FileMalwareScanner;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -91,6 +92,7 @@ class TrainingLibraryController extends Controller
         abort_unless($material->storage_disk && $material->storage_key, 404);
         $disk = Storage::disk($material->storage_disk);
         abort_unless($disk->exists($material->storage_key), 404);
+        app(FileMalwareScanner::class)->assertStoredFileSafe($material->storage_disk, $material->storage_key, 'training_assessment_material', request()->user(), $material);
 
         return response()->streamDownload(fn () => fpassthru($disk->readStream($material->storage_key)), $material->original_filename, ['Content-Type' => $material->mime_type, 'Content-Disposition' => 'inline']);
     }

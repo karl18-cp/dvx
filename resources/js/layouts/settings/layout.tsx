@@ -26,6 +26,11 @@ const sidebarNavItems: NavItem[] = [
         href: editAppearance(),
         icon: null,
     },
+    {
+        title: 'Notifications',
+        href: '/settings/notifications',
+        icon: null,
+    },
 ];
 
 export default function SettingsLayout({ children }: PropsWithChildren) {
@@ -37,7 +42,7 @@ export default function SettingsLayout({ children }: PropsWithChildren) {
             <div className="shrink-0 [&>header]:mb-4 lg:[&>header]:mb-8">
                 <Heading
                     title="Settings"
-                    description="Update your profile picture, personal details, and password"
+                    description="Manage your profile, security, appearance, and notifications"
                 />
             </div>
 

@@ -6,6 +6,7 @@ use App\Models\AccountingDocument;
 use App\Models\User;
 use App\Services\AccountingService;
 use App\Services\AuditLogService;
+use App\Services\FileMalwareScanner;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -94,6 +95,7 @@ class AccountingDocumentController extends Controller
                 }
                 $file = $request->file('attachment');
                 if ($file) {
+                    app(FileMalwareScanner::class)->scanUpload($file, 'accounting_document', $request->user(), 'attachment');
                     $storedPath = $file->store('accounting-documents', 'local');
                     if (! $storedPath) {
                         throw new \RuntimeException('The attachment could not be saved.');
@@ -170,6 +172,7 @@ class AccountingDocumentController extends Controller
     {
         $service->authorize($request->user());
         abort_unless($document->attachment_path && Storage::disk('local')->exists($document->attachment_path), 404);
+        app(FileMalwareScanner::class)->assertStoredFileSafe('local', $document->attachment_path, 'accounting_document', $request->user(), $document);
 
         return Storage::disk('local')->download($document->attachment_path, $document->attachment_name, ['Cache-Control' => 'private, no-store', 'X-Content-Type-Options' => 'nosniff']);
     }

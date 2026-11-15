@@ -3,6 +3,7 @@
 namespace App\Mail;
 
 use App\Models\JobApplication;
+use App\Services\FileMalwareScanner;
 use Illuminate\Mail\Mailable;
 use Illuminate\Mail\Mailables\Address;
 use Illuminate\Mail\Mailables\Attachment;
@@ -31,6 +32,7 @@ class ApplicantSubmission extends Mailable
         if (! $this->application->resume_path) {
             return [];
         }
+        app(FileMalwareScanner::class)->assertStoredFileSafe($this->application->resume_disk, $this->application->resume_path, 'applicant_resume_email', target: $this->application);
         $extension = match ($this->application->resume_mime) {
             'application/pdf' => 'pdf',
             'application/msword' => 'doc',

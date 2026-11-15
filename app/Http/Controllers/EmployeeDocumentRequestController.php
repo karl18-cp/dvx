@@ -7,6 +7,7 @@ use App\Models\EmployeeDocumentRequest;
 use App\Models\User;
 use App\Services\AssessmentNotificationService;
 use App\Services\AuditLogService;
+use App\Services\FileMalwareScanner;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
@@ -96,6 +97,7 @@ class EmployeeDocumentRequestController extends Controller
         try {
             $file = $request->file('document');
             if ($file) {
+                app(FileMalwareScanner::class)->scanUpload($file, 'employee_document', $actor, 'document');
                 $newPath = $file->store('employee-document-requests/'.$documentRequest->user_id, 'local');
                 throw_if(! $newPath, new \RuntimeException('The completed document could not be stored.'));
             }
@@ -159,6 +161,7 @@ class EmployeeDocumentRequestController extends Controller
         $actor = $this->actor($request);
         abort_unless($documentRequest->user_id === $actor->id || $actor->hasPermission('documents.manage'), 403);
         abort_unless(in_array($documentRequest->status, ['ready', 'released'], true) && $documentRequest->file_path && Storage::disk($documentRequest->file_disk)->exists($documentRequest->file_path), 404);
+        app(FileMalwareScanner::class)->assertStoredFileSafe($documentRequest->file_disk, $documentRequest->file_path, 'employee_document', $actor, $documentRequest);
 
         return Storage::disk($documentRequest->file_disk)->download($documentRequest->file_path, $documentRequest->original_filename, ['Content-Type' => $documentRequest->mime_type, 'Cache-Control' => 'private, no-store', 'X-Content-Type-Options' => 'nosniff']);
     }
@@ -169,6 +172,7 @@ class EmployeeDocumentRequestController extends Controller
         abort_unless($actor->hasPermission('documents.manage'), 403);
         abort_unless($documentRequest->status === 'released' && in_array($documentRequest->delivery_method, ['email', 'both'], true) && $documentRequest->file_path, 422);
         $documentRequest->load('employee');
+        app(FileMalwareScanner::class)->assertStoredFileSafe($documentRequest->file_disk, $documentRequest->file_path, 'employee_document', $actor, $documentRequest);
         try {
             Mail::to($documentRequest->employee->email)->send(new EmployeeDocumentReady($documentRequest));
             $documentRequest->update(['email_sent_at' => now(), 'email_error' => null]);
