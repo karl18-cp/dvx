@@ -10,6 +10,8 @@ use App\Models\TeamLeaderAssignment;
 use App\Models\TeamMember;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
@@ -48,6 +50,41 @@ class DiverTextTest extends TestCase
         $this->assertDatabaseCount('chat_conversations', 1);
     }
 
+    public function test_people_picker_lists_eligible_coworkers_for_direct_messages_and_groups(): void
+    {
+        $admin = $this->person('admin');
+        $agent = $this->person();
+        $leader = $this->person('team_leader');
+        $trainee = User::factory()->create([
+            'role' => 'trainee',
+            'status' => 'active',
+            'training_status' => 'in_training',
+        ]);
+        $inactive = User::factory()->create(['role' => 'agent', 'status' => 'suspended']);
+        $failedTrainee = User::factory()->create([
+            'role' => 'trainee',
+            'status' => 'active',
+            'training_status' => 'rejected',
+        ]);
+
+        $response = $this->actingAs($agent)->getJson('/divertext/people')->assertOk();
+        $this->assertEqualsCanonicalizing(
+            [$admin->id, $leader->id, $trainee->id],
+            collect($response->json())->pluck('id')->all(),
+        );
+
+        $this->actingAs($admin)->getJson('/divertext/people?search='.urlencode($agent->name))
+            ->assertOk()
+            ->assertJsonCount(1)
+            ->assertJsonPath('0.id', $agent->id);
+        $this->actingAs($admin)->getJson('/divertext/people?search='.urlencode((string) $agent->username))
+            ->assertOk()
+            ->assertJsonFragment(['id' => $agent->id]);
+
+        $this->actingAs($admin)->postJson('/divertext/direct', ['user_id' => $inactive->id])->assertNotFound();
+        $this->postJson('/divertext/direct', ['user_id' => $failedTrainee->id])->assertNotFound();
+    }
+
     public function test_team_chats_follow_membership_and_leadership_with_admin_access(): void
     {
         $campaign = Campaign::create(['name' => 'Chat campaign', 'abbreviation' => 'CHAT']);
@@ -77,8 +114,14 @@ class DiverTextTest extends TestCase
         $room = $this->direct($first, $second);
         $one = $this->message($room, 'First');
         $two = $this->message($room, 'Second');
-        $this->getJson('/divertext/unread')->assertJsonPath('count', 0);
-        $this->actingAs($second)->getJson('/divertext/unread')->assertJsonPath('count', 2);
+        $this->getJson('/divertext/unread')->assertJsonPath('count', 0)->assertJsonPath('latest', null);
+        $this->actingAs($second)->getJson('/divertext/unread')
+            ->assertJsonPath('count', 2)
+            ->assertJsonPath('latest.id', $two)
+            ->assertJsonPath('latest.conversation_id', $room)
+            ->assertJsonPath('latest.sender_name', $first->name)
+            ->assertJsonPath('latest.body', 'Second')
+            ->assertJsonPath('latest.room_name', $first->name);
         $this->getJson('/divertext/rooms')->assertJsonPath('0.unread_count', 2);
         $this->patchJson("/divertext/$room/read", ['message_id' => $two])->assertOk();
         $this->patchJson("/divertext/$room/read", ['message_id' => $one])->assertOk();
@@ -98,6 +141,77 @@ class DiverTextTest extends TestCase
         $this->postJson("/divertext/$room/messages", $data)->assertOk();
         $this->assertDatabaseCount('chat_messages', 1);
         $this->actingAs($second)->postJson("/divertext/$room/messages", $data)->assertForbidden();
+    }
+
+    public function test_members_can_send_up_to_five_private_photos_and_a_voice_recording(): void
+    {
+        config()->set('malware-scanning.driver', 'builtin');
+        config()->set('malware-scanning.enabled', true);
+        config()->set('malware-scanning.fail_closed', true);
+        Storage::fake('local');
+        $sender = $this->person();
+        $recipient = $this->person();
+        $outsider = $this->person();
+        $room = $this->direct($sender, $recipient);
+
+        $response = $this->post("/divertext/$room/messages", [
+            'request_id' => (string) Str::uuid(),
+            'body' => '',
+            'photos' => [
+                UploadedFile::fake()->image('one.jpg'),
+                UploadedFile::fake()->image('two.png'),
+            ],
+            'audio' => UploadedFile::fake()->create('voice.mp3', 100, 'audio/mpeg'),
+        ])->assertOk()->assertJsonCount(3, 'attachments');
+
+        $this->assertDatabaseCount('chat_message_attachments', 3);
+        $this->assertDatabaseHas('chat_message_attachments', ['type' => 'audio', 'mime_type' => 'audio/mpeg']);
+        $attachment = $response->json('attachments.0');
+        $this->actingAs($recipient)->get($attachment['url'])->assertOk();
+        $this->actingAs($outsider)->get($attachment['url'])->assertForbidden();
+
+        $this->actingAs($sender)->post("/divertext/$room/messages", [
+            'request_id' => (string) Str::uuid(),
+            'photos' => collect(range(1, 6))->map(fn ($number) => UploadedFile::fake()->image("$number.jpg"))->all(),
+        ])->assertSessionHasErrors('photos');
+        $this->assertDatabaseCount('chat_messages', 1);
+    }
+
+    public function test_members_can_send_scanned_documents_and_uploaded_audio_files(): void
+    {
+        config()->set('malware-scanning.driver', 'builtin');
+        config()->set('malware-scanning.enabled', true);
+        config()->set('malware-scanning.fail_closed', true);
+        Storage::fake('local');
+        $sender = $this->person();
+        $recipient = $this->person();
+        $room = $this->direct($sender, $recipient);
+
+        $response = $this->post("/divertext/$room/messages", [
+            'request_id' => (string) Str::uuid(),
+            'files' => [
+                UploadedFile::fake()->create('coaching-notes.pdf', 100, 'application/pdf'),
+                UploadedFile::fake()->create('action-plan.docx', 100, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'),
+                UploadedFile::fake()->create('call-recording.mp3', 100, 'audio/mpeg'),
+            ],
+        ])->assertOk()->assertJsonCount(3, 'attachments');
+
+        $this->assertCount(2, collect($response->json('attachments'))->where('type', 'file'));
+        $this->assertCount(1, collect($response->json('attachments'))->where('type', 'audio'));
+        $this->assertDatabaseHas('chat_message_attachments', ['original_name' => 'coaching-notes.pdf', 'type' => 'file']);
+        $this->assertDatabaseHas('chat_message_attachments', ['original_name' => 'action-plan.docx', 'type' => 'file']);
+        $this->assertDatabaseHas('chat_message_attachments', ['original_name' => 'call-recording.mp3', 'type' => 'audio']);
+        $this->actingAs($recipient)->get($response->json('attachments.0.url'))->assertOk();
+
+        $this->actingAs($sender)->post("/divertext/$room/messages", [
+            'request_id' => (string) Str::uuid(),
+            'files' => collect(range(1, 6))->map(fn ($number) => UploadedFile::fake()->create("file-$number.pdf", 10, 'application/pdf'))->all(),
+        ])->assertSessionHasErrors('files');
+
+        $this->actingAs($sender)->post("/divertext/$room/messages", [
+            'request_id' => (string) Str::uuid(),
+            'files' => [UploadedFile::fake()->create('unsafe.exe', 10, 'application/octet-stream')],
+        ])->assertSessionHasErrors('files.0');
     }
 
     public function test_messages_cannot_be_edited_or_unsent(): void
@@ -176,7 +290,7 @@ class DiverTextTest extends TestCase
         $this->postJson('/divertext/groups', ['name' => 'Not allowed', 'member_ids' => [$first->id, $second->id]])->assertForbidden();
     }
 
-    public function test_team_leader_can_only_add_people_from_their_teams(): void
+    public function test_team_leader_can_add_active_people_from_across_the_company(): void
     {
         $campaign = Campaign::create(['name' => 'Groups campaign', 'abbreviation' => 'GRP']);
         $team = Team::create(['name' => 'Own team', 'campaign_id' => $campaign->id]);
@@ -189,7 +303,7 @@ class DiverTextTest extends TestCase
         TeamMember::create(['team_id' => $team->id, 'user_id' => $second->id]);
 
         $this->actingAs($leader)->postJson('/divertext/groups', ['name' => 'Own agents', 'member_ids' => [$first->id, $second->id]])->assertCreated();
-        $this->postJson('/divertext/groups', ['name' => 'Cross team', 'member_ids' => [$first->id, $other->id]])->assertForbidden();
+        $this->postJson('/divertext/groups', ['name' => 'Cross team', 'member_ids' => [$first->id, $other->id]])->assertCreated();
     }
 
     public function test_group_creator_can_add_and_remove_members_without_leaving_the_group(): void
@@ -217,7 +331,7 @@ class DiverTextTest extends TestCase
         $this->actingAs($replacement)->getJson("/divertext/$room/messages")->assertOk();
     }
 
-    public function test_only_creator_can_manage_group_and_team_leader_additions_stay_in_scope(): void
+    public function test_only_creator_can_manage_group_and_team_leader_can_add_company_coworkers(): void
     {
         $campaign = Campaign::create(['name' => 'Managed campaign', 'abbreviation' => 'MGR']);
         $team = Team::create(['name' => 'Managed team', 'campaign_id' => $campaign->id]);
@@ -232,7 +346,7 @@ class DiverTextTest extends TestCase
 
         $this->actingAs($first)->getJson("/divertext/$room/members")->assertForbidden();
         $this->patchJson("/divertext/$room/members", ['member_ids' => [$leader->id, $second->id]])->assertForbidden();
-        $this->actingAs($leader)->patchJson("/divertext/$room/members", ['member_ids' => [$first->id, $outsider->id]])->assertForbidden();
+        $this->actingAs($leader)->patchJson("/divertext/$room/members", ['member_ids' => [$first->id, $outsider->id]])->assertOk();
         $this->patchJson("/divertext/$room/members", ['member_ids' => []])->assertUnprocessable();
         $this->patchJson("/divertext/$room/members", ['member_ids' => [$first->id]])->assertOk();
         $this->assertEqualsCanonicalizing([$leader->id, $first->id], ChatConversation::findOrFail($room)->members()->pluck('users.id')->all());

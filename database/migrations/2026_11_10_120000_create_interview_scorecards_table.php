@@ -25,7 +25,10 @@ return new class extends Migration
             $table->timestamp('submitted_at');
             $table->timestamps();
 
-            $table->unique(['interview_appointment_id', 'interviewer_id']);
+            $table->unique(
+                ['interview_appointment_id', 'interviewer_id'],
+                'interview_scorecards_appointment_interviewer_unique',
+            );
         });
     }
 

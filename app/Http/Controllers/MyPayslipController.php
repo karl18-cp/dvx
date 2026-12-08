@@ -36,21 +36,67 @@ class MyPayslipController extends Controller
         // Resolve within the current user's paid payroll, not a globally bound record.
         $record = $this->entries($request)->whereKey($entry)->firstOrFail();
         app(SensitiveDataAccessService::class)->record($request->user(), 'salary', 'view', $record, $request->user(), 'Personal payslip details');
-        $snapshot = $record->source_snapshot ?? [];
-        $payroll = $snapshot['payroll'] ?? null;
-        $lines = fn ($rows, $keys) => array_map(fn ($row) => array_intersect_key($row, array_flip($keys)), $rows);
+        $snapshot = is_array($record->source_snapshot) ? $record->source_snapshot : [];
+        $payroll = isset($snapshot['payroll']) && is_array($snapshot['payroll']) ? $snapshot['payroll'] : null;
+        $earnings = $this->earnings($payroll['earnings'] ?? null);
+        $deductions = $this->deductions($payroll['deductions'] ?? null);
+        $attendance = $this->attendance(data_get($payroll, 'attendance.rows'));
 
         return response()->json([
             'id' => $record->id, 'description' => $record->description,
-            'employee_name' => $snapshot['employee_name'] ?? $request->user()->name,
-            'employee_id' => $snapshot['employee_id'] ?? $request->user()->username,
+            'employee_name' => is_scalar($snapshot['employee_name'] ?? null) ? (string) $snapshot['employee_name'] : $request->user()->name,
+            'employee_id' => is_scalar($snapshot['employee_id'] ?? null) ? (string) $snapshot['employee_id'] : $request->user()->username,
             'period_start' => $record->period_start->toDateString(), 'period_end' => $record->period_end->toDateString(),
-            'paid_at' => $record->paid_at?->toDateString(), 'scheduled_pay_date' => $payroll['pay_date'] ?? null,
+            'paid_at' => $record->paid_at?->toDateString(), 'scheduled_pay_date' => is_string($payroll['pay_date'] ?? null) ? $payroll['pay_date'] : null,
             'gross_cents' => $record->gross_cents, 'deduction_cents' => $record->deduction_cents, 'net_cents' => $record->net_cents,
             'currency' => $record->currency, 'payment_method' => $record->payment_method, 'payment_reference' => $record->payment_reference,
-            'earnings' => $payroll ? $lines($payroll['earnings'], ['label', 'rate', 'hours', 'amount_cents']) : null,
-            'deductions' => $payroll ? $lines($payroll['deductions'], ['label', 'amount_cents']) : null,
-            'attendance' => $lines($payroll['attendance']['rows'] ?? [], ['date', 'status', 'worked_minutes', 'leave_minutes', 'total_minutes']),
+            'earnings' => $earnings ?: null,
+            'deductions' => $deductions ?: null,
+            'attendance' => $attendance,
         ])->header('Cache-Control', 'private, no-store');
+    }
+
+    /** @return array<int, array{label: string, rate: string|null, hours: string|null, amount_cents: int}> */
+    private function earnings(mixed $rows): array
+    {
+        if (! is_array($rows)) {
+            return [];
+        }
+
+        return collect($rows)->filter(fn ($row) => is_array($row) && is_scalar($row['label'] ?? null) && is_numeric($row['amount_cents'] ?? null))
+            ->map(fn (array $row) => [
+                'label' => (string) $row['label'],
+                'rate' => is_scalar($row['rate'] ?? null) ? (string) $row['rate'] : null,
+                'hours' => is_scalar($row['hours'] ?? null) ? (string) $row['hours'] : null,
+                'amount_cents' => (int) $row['amount_cents'],
+            ])->values()->all();
+    }
+
+    /** @return array<int, array{label: string, amount_cents: int}> */
+    private function deductions(mixed $rows): array
+    {
+        if (! is_array($rows)) {
+            return [];
+        }
+
+        return collect($rows)->filter(fn ($row) => is_array($row) && is_scalar($row['label'] ?? null) && is_numeric($row['amount_cents'] ?? null))
+            ->map(fn (array $row) => ['label' => (string) $row['label'], 'amount_cents' => (int) $row['amount_cents']])
+            ->values()->all();
+    }
+
+    /** @return array<int, array{date: string, status: string, worked_minutes: int, leave_minutes: int, total_minutes: int}> */
+    private function attendance(mixed $rows): array
+    {
+        if (! is_array($rows)) {
+            return [];
+        }
+
+        return collect($rows)->filter(fn ($row) => is_array($row) && is_string($row['date'] ?? null) && is_scalar($row['status'] ?? null))
+            ->map(fn (array $row) => [
+                'date' => $row['date'], 'status' => (string) $row['status'],
+                'worked_minutes' => is_numeric($row['worked_minutes'] ?? null) ? (int) $row['worked_minutes'] : 0,
+                'leave_minutes' => is_numeric($row['leave_minutes'] ?? null) ? (int) $row['leave_minutes'] : 0,
+                'total_minutes' => is_numeric($row['total_minutes'] ?? null) ? (int) $row['total_minutes'] : 0,
+            ])->values()->all();
     }
 }

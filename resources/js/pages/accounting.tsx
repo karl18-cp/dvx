@@ -13,18 +13,17 @@ import {
     Tabs,
     TextField,
 } from '@mui/material';
-import { BadgeDollarSign, Mail, Plus, Search, X } from 'lucide-react';
+import { BadgeDollarSign, Mail, Search, X } from 'lucide-react';
 import { useState } from 'react';
 import AccountingDocuments from '@/components/accounting-documents';
 import AccountingExpenses from '@/components/accounting-expenses';
 import EmployeeBackpays from '@/components/employee-backpays';
 import EmployeeBankInformation from '@/components/employee-bank-information';
 import EmployeeContracts from '@/components/employee-contracts';
+import EmployeePayrollSettings from '@/components/employee-payroll-settings';
+import type { PayrollEmployee } from '@/components/employee-payroll-settings';
 import GovernmentTaxReports from '@/components/government-tax-reports';
-import PayrollCalculation, {
-    payrollDefaults,
-    PayrollBreakdown,
-} from '@/components/payroll-calculation';
+import { PayrollBreakdown } from '@/components/payroll-calculation';
 import type { PayrollSnapshot } from '@/components/payroll-calculation';
 import ThirteenthMonthPay from '@/components/thirteenth-month-pay';
 import TraineeAttendanceSalaryTracker from '@/components/trainee-attendance-salary-tracker';
@@ -105,7 +104,7 @@ type Props = {
         'draft' | 'for_review' | 'approved' | 'locked' | 'paid',
         number
     >;
-    employees: { id: number; name: string; username: string; status: string }[];
+    employees: PayrollEmployee[];
     contractEmployees: {
         id: number;
         name: string;
@@ -145,15 +144,6 @@ export default function Accounting({
         : adminTab;
     const currentSection = section ? accountingSections[tab] : null;
     const activeSlug = accountingSections[tab]?.slug;
-    const [payrollOpen, setPayrollOpen] = useState(false);
-    const [attendanceReady, setAttendanceReady] = useState(false);
-    const payroll = useForm({
-        request_key: '',
-        user_id: '',
-        description: 'Payroll',
-        ...payrollDefaults,
-        notes: '',
-    });
     const search = useForm({
         search: filters.search || '',
         status: filters.status || '',
@@ -204,7 +194,6 @@ export default function Accounting({
                 onClick={close}
                 disabled={
                     update.processing ||
-                    payroll.processing ||
                     emailPayslip.processing ||
                     correction.processing ||
                     preparing
@@ -318,21 +307,6 @@ export default function Accounting({
                             'Review payroll, prepare training allowances, and keep payment records.'}
                     </p>
                 </div>
-                {(!section || tab === 0) && (
-                    <Button
-                        variant="contained"
-                        startIcon={<Plus size={18} />}
-                        onClick={() => {
-                            payroll.reset();
-                            payroll.setData('pay_month', today().slice(0, 7));
-                            payroll.clearErrors();
-                            payroll.setData('request_key', crypto.randomUUID());
-                            setPayrollOpen(true);
-                        }}
-                    >
-                        New payroll entry
-                    </Button>
-                )}
                 {section && tab === 1 && (
                     <Button
                         onClick={() =>
@@ -421,6 +395,7 @@ export default function Accounting({
                         <TraineeAttendanceSalaryTracker />
                     ) : activeSlug === 'payment-register' ? (
                         <>
+                            <EmployeePayrollSettings employees={employees} />
                             <form
                                 className="mb-5 grid gap-3 md:grid-cols-[1fr_180px_200px_auto]"
                                 onSubmit={(e) => {
@@ -781,98 +756,6 @@ export default function Accounting({
                     )}
                 </div>
             </section>
-            <Dialog
-                open={payrollOpen}
-                onClose={() => !payroll.processing && setPayrollOpen(false)}
-                fullWidth
-                maxWidth="md"
-            >
-                {title('New payroll entry', () => setPayrollOpen(false))}
-                <DialogContent dividers>
-                    <div className="grid gap-5 py-2">
-                        <Alert severity="info">
-                            Salary follows the payslip workbook formulas. Review
-                            the hours, rates and month-end deductions before
-                            saving a draft.
-                        </Alert>
-                        {Object.values(payroll.errors).map((message, i) => (
-                            <Alert key={i} severity="error">
-                                {message}
-                            </Alert>
-                        ))}
-                        <TextField
-                            select
-                            fullWidth
-                            label="Employee"
-                            value={payroll.data.user_id}
-                            onChange={(e) =>
-                                payroll.setData('user_id', e.target.value)
-                            }
-                        >
-                            {employees.map((employee) => (
-                                <MenuItem
-                                    key={employee.id}
-                                    value={String(employee.id)}
-                                >
-                                    {employee.name} · {employee.username} (
-                                    {employee.status})
-                                </MenuItem>
-                            ))}
-                        </TextField>
-                        <TextField
-                            fullWidth
-                            label="Description"
-                            value={payroll.data.description}
-                            onChange={(e) =>
-                                payroll.setData('description', e.target.value)
-                            }
-                        />
-                        <PayrollCalculation
-                            key={[
-                                payroll.data.user_id,
-                                payroll.data.pay_month,
-                                payroll.data.payout,
-                                payroll.data.regular_holidays,
-                                payroll.data.special_holidays,
-                            ].join('|')}
-                            data={payroll.data}
-                            onReady={setAttendanceReady}
-                            onChange={(next) =>
-                                payroll.setData((current) => ({
-                                    ...current,
-                                    ...next,
-                                }))
-                            }
-                        />
-                        <TextField
-                            multiline
-                            minRows={3}
-                            label="Payroll notes / deduction explanation"
-                            value={payroll.data.notes}
-                            onChange={(e) =>
-                                payroll.setData('notes', e.target.value)
-                            }
-                        />
-                    </div>
-                </DialogContent>
-                <DialogActions sx={{ p: 3 }}>
-                    <Button
-                        variant="contained"
-                        disabled={payroll.processing || !attendanceReady}
-                        onClick={() =>
-                            payroll.post('/accounting/payroll', {
-                                preserveScroll: true,
-                                onSuccess: () => {
-                                    setPayrollOpen(false);
-                                    setTab(0);
-                                },
-                            })
-                        }
-                    >
-                        Save draft
-                    </Button>
-                </DialogActions>
-            </Dialog>
             <Dialog
                 open={!!detail}
                 onClose={() => !update.processing && setDetail(null)}

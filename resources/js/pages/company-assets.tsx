@@ -7,6 +7,7 @@ import {
     Headphones,
     History,
     Laptop,
+    Monitor,
     PackageCheck,
     Plus,
     Search,
@@ -79,6 +80,15 @@ type Props = {
         condition: string;
     };
     employees: Person[];
+    formSuggestions: Record<
+        string,
+        {
+            asset_tags: { previous: string; next: string }[];
+            brands: string[];
+            names: string[];
+            locations: string[];
+        }
+    >;
     summary: {
         total: number;
         assigned: number;
@@ -88,14 +98,19 @@ type Props = {
 };
 
 const categories: Record<string, string> = {
-    computer: 'Computer',
+    monitor: 'Monitor',
+    system_unit: 'System Unit',
     headset: 'Headset',
     id_card: 'Company ID',
     access_card: 'Access Card',
     phone: 'Phone',
     peripheral: 'Peripheral',
     other: 'Other equipment',
+    computer: 'Computer (legacy)',
 };
+const selectableCategories = Object.entries(categories).filter(
+    ([key]) => key !== 'computer',
+);
 const conditions = ['new', 'good', 'fair', 'damaged', 'unusable'];
 const statuses = ['available', 'assigned', 'maintenance', 'retired', 'lost'];
 const input =
@@ -108,16 +123,35 @@ const date = (value: string) =>
     new Intl.DateTimeFormat('en-PH', { dateStyle: 'medium' }).format(
         new Date(value),
     );
-const iconFor = (category: string) =>
-    category === 'computer'
-        ? Laptop
-        : category === 'headset'
-          ? Headphones
-          : category === 'phone'
-            ? Smartphone
-            : category === 'id_card' || category === 'access_card'
-              ? ShieldCheck
-              : Archive;
+function AssetCategoryIcon({
+    category,
+    size,
+}: {
+    category: string;
+    size: number;
+}) {
+    if (category === 'monitor') {
+        return <Monitor size={size} />;
+    }
+
+    if (category === 'system_unit' || category === 'computer') {
+        return <Laptop size={size} />;
+    }
+
+    if (category === 'headset') {
+        return <Headphones size={size} />;
+    }
+
+    if (category === 'phone') {
+        return <Smartphone size={size} />;
+    }
+
+    if (category === 'id_card' || category === 'access_card') {
+        return <ShieldCheck size={size} />;
+    }
+
+    return <Archive size={size} />;
+}
 const statusStyle: Record<string, string> = {
     available: 'bg-emerald-100 text-emerald-800',
     assigned: 'bg-blue-100 text-blue-800',
@@ -132,6 +166,7 @@ export default function CompanyAssets({
     scope,
     filters,
     employees,
+    formSuggestions,
     summary,
 }: Props) {
     const [createOpen, setCreateOpen] = useState(false);
@@ -143,6 +178,7 @@ export default function CompanyAssets({
             { ...filters, scope, search, ...changes },
             { preserveState: true, replace: true },
         );
+
     return (
         <>
             <Head title="Company Assets" />
@@ -158,9 +194,9 @@ export default function CompanyAssets({
                                 Company Asset Tracking
                             </h1>
                             <p className="mt-2 max-w-2xl text-slate-600">
-                                Track computers, headsets, IDs, access cards,
-                                phones, and other equipment through every
-                                assignment and return.
+                                Track monitors, system units, headsets, IDs,
+                                access cards, phones, and other equipment
+                                through every assignment and return.
                             </p>
                         </div>
                         {canManage && (
@@ -242,7 +278,7 @@ export default function CompanyAssets({
                                     }
                                 >
                                     <option value="">All categories</option>
-                                    {Object.entries(categories).map(
+                                    {selectableCategories.map(
                                         ([key, label]) => (
                                             <option key={key} value={key}>
                                                 {label}
@@ -281,7 +317,6 @@ export default function CompanyAssets({
                         {assets.data.length ? (
                             <div className="divide-y divide-slate-100">
                                 {assets.data.map((asset) => {
-                                    const Icon = iconFor(asset.category);
                                     return (
                                         <button
                                             key={asset.id}
@@ -290,7 +325,12 @@ export default function CompanyAssets({
                                         >
                                             <div className="flex min-w-0 items-center gap-4">
                                                 <span className="grid size-12 shrink-0 place-items-center rounded-2xl bg-red-50 text-red-700">
-                                                    <Icon size={23} />
+                                                    <AssetCategoryIcon
+                                                        category={
+                                                            asset.category
+                                                        }
+                                                        size={23}
+                                                    />
                                                 </span>
                                                 <div className="min-w-0">
                                                     <p className="text-xs font-black tracking-wider text-red-700">
@@ -381,12 +421,18 @@ export default function CompanyAssets({
                     </section>
                 </section>
             </main>
-            {createOpen && <AssetForm onClose={() => setCreateOpen(false)} />}
+            {createOpen && (
+                <AssetForm
+                    onClose={() => setCreateOpen(false)}
+                    suggestions={formSuggestions}
+                />
+            )}
             {selected && (
                 <AssetDetail
                     asset={selected}
                     canManage={canManage && scope === 'inventory'}
                     employees={employees}
+                    suggestions={formSuggestions}
                     onClose={() => setSelected(null)}
                 />
             )}
@@ -394,11 +440,19 @@ export default function CompanyAssets({
     );
 }
 
-function AssetForm({ onClose, asset }: { onClose: () => void; asset?: Asset }) {
+function AssetForm({
+    onClose,
+    asset,
+    suggestions,
+}: {
+    onClose: () => void;
+    asset?: Asset;
+    suggestions: Props['formSuggestions'];
+}) {
     const form = useForm({
         request_key: crypto.randomUUID(),
         asset_tag: asset?.asset_tag ?? '',
-        category: asset?.category ?? 'computer',
+        category: asset?.category ?? 'monitor',
         name: asset?.name ?? '',
         brand: asset?.brand ?? '',
         model: asset?.model ?? '',
@@ -412,18 +466,30 @@ function AssetForm({ onClose, asset }: { onClose: () => void; asset?: Asset }) {
         notes: asset?.notes ?? '',
         version: asset?.version ?? 1,
     });
+    const categorySuggestions = suggestions[form.data.category] ?? {
+        asset_tags: [],
+        brands: [],
+        names: [],
+        locations: [],
+    };
     const submit = (e: FormEvent) => {
         e.preventDefault();
-        asset
-            ? form.patch(`/assets/${asset.id}`, {
-                  preserveScroll: true,
-                  onSuccess: onClose,
-              })
-            : form.post('/assets', {
-                  preserveScroll: true,
-                  onSuccess: onClose,
-              });
+
+        if (asset) {
+            form.patch(`/assets/${asset.id}`, {
+                preserveScroll: true,
+                onSuccess: onClose,
+            });
+
+            return;
+        }
+
+        form.post('/assets', {
+            preserveScroll: true,
+            onSuccess: onClose,
+        });
     };
+
     return (
         <Modal
             title={asset ? `Edit ${asset.asset_tag}` : 'Register company asset'}
@@ -434,6 +500,7 @@ function AssetForm({ onClose, asset }: { onClose: () => void; asset?: Asset }) {
                 <div className="grid gap-5 p-6 sm:grid-cols-2">
                     <Field label="Asset tag" error={form.errors.asset_tag}>
                         <input
+                            list="asset-tag-suggestions"
                             value={form.data.asset_tag}
                             onChange={(e) =>
                                 form.setData(
@@ -445,6 +512,46 @@ function AssetForm({ onClose, asset }: { onClose: () => void; asset?: Asset }) {
                             placeholder="DVX-PC-001"
                             required
                         />
+                        {!asset &&
+                            categorySuggestions.asset_tags.length > 0 && (
+                                <div className="mt-2">
+                                    <p className="text-xs font-semibold text-slate-500">
+                                        Suggested next tags
+                                    </p>
+                                    <div className="mt-2 flex flex-wrap gap-2">
+                                        {categorySuggestions.asset_tags.map(
+                                            (suggestion) => (
+                                                <button
+                                                    type="button"
+                                                    key={suggestion.next}
+                                                    title={`Continues after ${suggestion.previous}`}
+                                                    onClick={() =>
+                                                        form.setData(
+                                                            'asset_tag',
+                                                            suggestion.next,
+                                                        )
+                                                    }
+                                                    className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-left text-xs font-bold text-red-800 transition hover:border-red-400 hover:bg-red-100"
+                                                >
+                                                    {suggestion.next}
+                                                </button>
+                                            ),
+                                        )}
+                                    </div>
+                                    <datalist id="asset-tag-suggestions">
+                                        {categorySuggestions.asset_tags.map(
+                                            (suggestion) => (
+                                                <option
+                                                    key={suggestion.next}
+                                                    value={suggestion.next}
+                                                >
+                                                    After {suggestion.previous}
+                                                </option>
+                                            ),
+                                        )}
+                                    </datalist>
+                                </div>
+                            )}
                     </Field>
                     <Field label="Category" error={form.errors.category}>
                         <select
@@ -454,7 +561,12 @@ function AssetForm({ onClose, asset }: { onClose: () => void; asset?: Asset }) {
                             }
                             className={input}
                         >
-                            {Object.entries(categories).map(([key, label]) => (
+                            {asset?.category === 'computer' && (
+                                <option value="computer" disabled>
+                                    Computer (legacy — choose a new category)
+                                </option>
+                            )}
+                            {selectableCategories.map(([key, label]) => (
                                 <option key={key} value={key}>
                                     {label}
                                 </option>
@@ -463,6 +575,7 @@ function AssetForm({ onClose, asset }: { onClose: () => void; asset?: Asset }) {
                     </Field>
                     <Field label="Equipment name" error={form.errors.name}>
                         <input
+                            list="asset-name-suggestions"
                             value={form.data.name}
                             onChange={(e) =>
                                 form.setData('name', e.target.value)
@@ -470,6 +583,11 @@ function AssetForm({ onClose, asset }: { onClose: () => void; asset?: Asset }) {
                             className={input}
                             placeholder="Customer Service Workstation"
                             required
+                        />
+                        <SuggestionValues
+                            id="asset-name-suggestions"
+                            values={categorySuggestions.names}
+                            onSelect={(value) => form.setData('name', value)}
                         />
                     </Field>
                     <Field label="Condition" error={form.errors.condition}>
@@ -516,12 +634,36 @@ function AssetForm({ onClose, asset }: { onClose: () => void; asset?: Asset }) {
                     )}
                     <Field label="Brand" error={form.errors.brand}>
                         <input
+                            list="asset-brand-suggestions"
                             value={form.data.brand}
                             onChange={(e) =>
                                 form.setData('brand', e.target.value)
                             }
                             className={input}
                         />
+                        {categorySuggestions.brands.length > 0 && (
+                            <>
+                                <div className="mt-2 flex flex-wrap gap-2">
+                                    {categorySuggestions.brands.map((brand) => (
+                                        <button
+                                            type="button"
+                                            key={brand}
+                                            onClick={() =>
+                                                form.setData('brand', brand)
+                                            }
+                                            className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:border-red-300 hover:bg-red-50 hover:text-red-800"
+                                        >
+                                            {brand}
+                                        </button>
+                                    ))}
+                                </div>
+                                <datalist id="asset-brand-suggestions">
+                                    {categorySuggestions.brands.map((brand) => (
+                                        <option key={brand} value={brand} />
+                                    ))}
+                                </datalist>
+                            </>
+                        )}
                     </Field>
                     <Field label="Model" error={form.errors.model}>
                         <input
@@ -546,12 +688,20 @@ function AssetForm({ onClose, asset }: { onClose: () => void; asset?: Asset }) {
                     </Field>
                     <Field label="Location" error={form.errors.location}>
                         <input
+                            list="asset-location-suggestions"
                             value={form.data.location}
                             onChange={(e) =>
                                 form.setData('location', e.target.value)
                             }
                             className={input}
                             placeholder="Operations floor"
+                        />
+                        <SuggestionValues
+                            id="asset-location-suggestions"
+                            values={categorySuggestions.locations}
+                            onSelect={(value) =>
+                                form.setData('location', value)
+                            }
                         />
                     </Field>
                     <Field
@@ -621,15 +771,53 @@ function AssetForm({ onClose, asset }: { onClose: () => void; asset?: Asset }) {
     );
 }
 
+function SuggestionValues({
+    id,
+    values,
+    onSelect,
+}: {
+    id: string;
+    values: string[];
+    onSelect: (value: string) => void;
+}) {
+    if (values.length === 0) {
+        return null;
+    }
+
+    return (
+        <>
+            <div className="mt-2 flex flex-wrap gap-2">
+                {values.map((value) => (
+                    <button
+                        type="button"
+                        key={value}
+                        onClick={() => onSelect(value)}
+                        className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:border-red-300 hover:bg-red-50 hover:text-red-800"
+                    >
+                        {value}
+                    </button>
+                ))}
+            </div>
+            <datalist id={id}>
+                {values.map((value) => (
+                    <option key={value} value={value} />
+                ))}
+            </datalist>
+        </>
+    );
+}
+
 function AssetDetail({
     asset,
     canManage,
     employees,
+    suggestions,
     onClose,
 }: {
     asset: Asset;
     canManage: boolean;
     employees: Person[];
+    suggestions: Props['formSuggestions'];
     onClose: () => void;
 }) {
     const [edit, setEdit] = useState(false);
@@ -643,7 +831,17 @@ function AssetDetail({
         next_status: 'available',
         return_notes: '',
     });
-    if (edit) return <AssetForm asset={asset} onClose={() => setEdit(false)} />;
+
+    if (edit) {
+        return (
+            <AssetForm
+                asset={asset}
+                suggestions={suggestions}
+                onClose={() => setEdit(false)}
+            />
+        );
+    }
+
     const submitAssign = (e: FormEvent) => {
         e.preventDefault();
         assign.post(`/assets/${asset.id}/assign`, {
@@ -658,7 +856,7 @@ function AssetDetail({
             onSuccess: onClose,
         });
     };
-    const Icon = iconFor(asset.category);
+
     return (
         <Modal
             wide
@@ -671,7 +869,10 @@ function AssetDetail({
                     <div className="rounded-3xl border border-slate-200 bg-slate-50 p-5">
                         <div className="flex items-start gap-4">
                             <span className="grid size-14 shrink-0 place-items-center rounded-2xl bg-red-100 text-red-700">
-                                <Icon size={27} />
+                                <AssetCategoryIcon
+                                    category={asset.category}
+                                    size={27}
+                                />
                             </span>
                             <div className="grid flex-1 gap-4 sm:grid-cols-2">
                                 <Cell

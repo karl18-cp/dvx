@@ -4,11 +4,16 @@ namespace App\Http\Controllers;
 
 use App\Models\ChatConversation;
 use App\Models\ChatMessage;
+use App\Models\ChatMessageAttachment;
 use App\Models\User;
 use App\Services\DiverTextService;
+use App\Services\FileMalwareScanner;
 use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 
 class DiverTextController extends Controller
@@ -18,7 +23,7 @@ class DiverTextController extends Controller
     private function actor(Request $request): User
     {
         $user = $request->user()->fresh();
-        abort_unless($user->status === 'active', 403);
+        abort_unless($user->canAccessAccount(), 403);
 
         return $user;
     }
@@ -50,7 +55,19 @@ class DiverTextController extends Controller
         $query = ChatMessage::whereIn('conversation_id', $this->chat->visible($user)->select('chat_conversations.id'));
         $this->chat->unread($query, $user);
 
-        return response()->json(['count' => $query->count()]);
+        $latest = (clone $query)
+            ->with(['sender:id,name,profile_photo_path', 'conversation'])
+            ->latest('id')
+            ->first();
+
+        return response()->json([
+            'count' => $query->count(),
+            'latest' => $latest ? [
+                ...$this->message($latest),
+                'conversation_id' => $latest->conversation_id,
+                'room_name' => $this->chat->room($latest->conversation, $user)['name'],
+            ] : null,
+        ])->header('Cache-Control', 'private, no-store');
     }
 
     public function people(Request $request)
@@ -58,12 +75,12 @@ class DiverTextController extends Controller
         $user = $this->actor($request);
         $data = $request->validate(['search' => ['nullable', 'string', 'max:100']]);
         $search = trim($data['search'] ?? '');
-        $people = $this->chat->people($user)->where('status', 'active')->where('id', '!=', $user->id)->when($search !== '', function ($q) use ($search) {
+        $people = $this->chat->people($user)->where('users.id', '!=', $user->id)->when($search !== '', function ($q) use ($search) {
             $like = '%'.addcslashes($search, '%_\\').'%';
-            $q->where(fn ($q) => $q->where('name', 'like', $like)->orWhere('username', 'like', $like));
-        })->orderBy('name')->limit(50)->get(['id', 'name', 'username', 'role', 'profile_photo_path']);
+            $q->where(fn ($q) => $q->where('users.name', 'like', $like)->orWhere('users.username', 'like', $like));
+        })->orderBy('users.name')->limit(50)->get(['users.id', 'users.name', 'users.username', 'users.role', 'users.profile_photo_path']);
 
-        return response()->json($people->map(fn ($person) => $person->only(['id', 'name', 'username', 'role', 'avatar'])));
+        return response()->json($people->map(fn ($person) => $person->only(['id', 'name', 'username', 'role', 'avatar']))->values()->all());
     }
 
     public function start(Request $request)
@@ -71,7 +88,10 @@ class DiverTextController extends Controller
         $user = $this->actor($request);
         $data = $request->validate(['user_id' => ['required', 'integer', 'exists:users,id']]);
         abort_if((int) $data['user_id'] === $user->id, 422, 'Choose another employee.');
-        $peer = User::where('status', 'active')->findOrFail($data['user_id']);
+        $peer = User::query()
+            ->where('status', 'active')
+            ->where(fn ($query) => $query->where('role', '!=', 'trainee')->orWhereIn('training_status', ['in_training', 'graduated']))
+            ->findOrFail($data['user_id']);
         abort_unless($this->chat->people($user)->whereKey($peer->id)->exists(), 403);
         $ids = [$user->id, $peer->id];
         sort($ids);
@@ -91,7 +111,7 @@ class DiverTextController extends Controller
         ]);
         $memberIds = collect($data['member_ids'])->map(fn ($id) => (int) $id)->reject(fn ($id) => $id === $user->id)->unique()->values();
         abort_if($memberIds->count() < 2, 422, 'Choose at least two coworkers.');
-        $allowed = $this->chat->people($user)->where('status', 'active')->whereIn('id', $memberIds)->pluck('id');
+        $allowed = $this->chat->people($user)->whereIn('users.id', $memberIds)->pluck('users.id');
         abort_unless($allowed->count() === $memberIds->count(), 403);
         $room = DB::transaction(function () use ($user, $data, $memberIds) {
             $room = ChatConversation::create([
@@ -134,7 +154,7 @@ class DiverTextController extends Controller
         $current = $conversation->members()->pluck('users.id');
         $additions = $requested->diff($current);
         if ($additions->isNotEmpty()) {
-            $allowed = $this->chat->people($user)->where('status', 'active')->whereIn('id', $additions)->pluck('id');
+            $allowed = $this->chat->people($user)->whereIn('users.id', $additions)->pluck('users.id');
             abort_unless($allowed->count() === $additions->count(), 403);
         }
 
@@ -155,7 +175,7 @@ class DiverTextController extends Controller
         $user = $this->actor($request);
         $this->authorizeRoom($user, $conversation);
         $data = $request->validate(['before' => ['nullable', 'integer', 'min:1'], 'after' => ['nullable', 'integer', 'min:0']]);
-        $query = $conversation->messages()->with('sender:id,name,profile_photo_path');
+        $query = $conversation->messages()->with(['sender:id,name,profile_photo_path', 'attachments']);
         $after = array_key_exists('after', $data) && $data['after'] !== null;
         if ($after) {
             $query->where('id', '>', $data['after'])->orderBy('id');
@@ -171,28 +191,134 @@ class DiverTextController extends Controller
 
     private function message(ChatMessage $message): array
     {
-        return ['id' => $message->id, 'sender_id' => $message->sender_id, 'sender_name' => $message->sender?->name ?? $message->sender_name, 'avatar' => $message->sender?->avatar ?? '', 'body' => $message->body, 'created_at' => $message->created_at];
+        $message->loadMissing('attachments');
+
+        return [
+            'id' => $message->id,
+            'sender_id' => $message->sender_id,
+            'sender_name' => $message->sender?->name ?? $message->sender_name,
+            'avatar' => $message->sender?->avatar ?? '',
+            'body' => $message->body,
+            'created_at' => $message->created_at,
+            'attachments' => $message->attachments->map(fn (ChatMessageAttachment $attachment) => [
+                'id' => $attachment->id,
+                'type' => $attachment->type,
+                'name' => $attachment->original_name,
+                'mime_type' => $attachment->mime_type,
+                'size_bytes' => $attachment->size_bytes,
+                'url' => route('divertext.attachments.show', [$message->conversation_id, $attachment->id]),
+            ])->values(),
+        ];
     }
 
     public function send(Request $request, ChatConversation $conversation)
     {
         $user = $this->actor($request);
         $this->authorizeRoom($user, $conversation);
-        $data = $request->validate(['request_id' => ['required', 'uuid'], 'body' => ['required', 'string', 'max:4000']]);
+        $data = $request->validate([
+            'request_id' => ['required', 'uuid'],
+            'body' => ['nullable', 'string', 'max:4000'],
+            'photos' => ['nullable', 'array', 'max:5'],
+            'photos.*' => ['required', 'file', 'mimes:jpg,jpeg,png,webp,gif', 'max:5120'],
+            'audio' => ['nullable', 'file', 'mimetypes:audio/webm,audio/ogg,audio/mpeg,audio/mp4,audio/x-m4a,audio/wav,audio/x-wav,video/webm', 'max:15360'],
+            'files' => ['nullable', 'array', 'max:5'],
+            'files.*' => ['required', 'file', 'mimes:pdf,doc,docx,xls,xlsx,csv,ppt,pptx,txt,rtf,zip,mp3,wav,m4a,ogg,webm,mp4,mov', 'max:25600'],
+        ]);
+        $body = trim((string) ($data['body'] ?? ''));
+        $photos = array_values(array_filter($request->file('photos', [])));
+        $audio = $request->file('audio');
+        $files = array_values(array_filter($request->file('files', [])));
+        if ($body === '' && $photos === [] && ! $audio && $files === []) {
+            throw ValidationException::withMessages(['body' => 'Write a message or attach a photo, recording, or file.']);
+        }
         abort_unless($this->chat->room($conversation, $user)['can_send'], 422, 'This employee is no longer active.');
-        $message = DB::transaction(function () use ($user, $conversation, $data) {
-            ChatConversation::whereKey($conversation->id)->lockForUpdate()->firstOrFail();
-            $existing = ChatMessage::where('request_id', $data['request_id'])->first();
-            if ($existing) {
-                abort_unless($existing->sender_id === $user->id && $existing->conversation_id === $conversation->id, 403);
+        $stored = [];
+        try {
+            $message = DB::transaction(function () use ($user, $conversation, $data, $body, $photos, $audio, $files, &$stored) {
+                ChatConversation::whereKey($conversation->id)->lockForUpdate()->firstOrFail();
+                $existing = ChatMessage::where('request_id', $data['request_id'])->first();
+                if ($existing) {
+                    abort_unless($existing->sender_id === $user->id && $existing->conversation_id === $conversation->id, 403);
 
-                return $existing;
+                    return $existing;
+                }
+
+                $message = ChatMessage::create([
+                    'request_id' => $data['request_id'],
+                    'body' => $body,
+                    'conversation_id' => $conversation->id,
+                    'sender_id' => $user->id,
+                    'sender_name' => $user->name,
+                ]);
+                foreach ($photos as $photo) {
+                    $this->storeAttachment($message, $photo, 'image', $user, $stored);
+                }
+                if ($audio) {
+                    $this->storeAttachment($message, $audio, 'audio', $user, $stored);
+                }
+                foreach ($files as $file) {
+                    $extension = strtolower($file->getClientOriginalExtension());
+                    $type = in_array($extension, ['mp3', 'wav', 'm4a', 'ogg'], true)
+                        ? 'audio'
+                        : 'file';
+                    $this->storeAttachment($message, $file, $type, $user, $stored);
+                }
+
+                return $message;
+            });
+        } catch (\Throwable $exception) {
+            foreach ($stored as $file) {
+                Storage::disk($file['disk'])->delete($file['path']);
             }
 
-            return ChatMessage::create([...$data, 'conversation_id' => $conversation->id, 'sender_id' => $user->id, 'sender_name' => $user->name]);
-        });
+            throw $exception;
+        }
 
-        return response()->json($this->message($message));
+        return response()->json($this->message($message->load(['sender:id,name,profile_photo_path', 'attachments'])));
+    }
+
+    private function storeAttachment(ChatMessage $message, UploadedFile $file, string $type, User $user, array &$stored): void
+    {
+        $field = match ($type) {
+            'image' => 'photos',
+            'audio' => 'audio',
+            default => 'files',
+        };
+        app(FileMalwareScanner::class)->scanUpload($file, 'divertext_'.$type, $user, $field);
+        $extension = strtolower($file->getClientOriginalExtension() ?: $file->extension() ?: match ($type) {
+            'image' => 'jpg',
+            'audio' => 'webm',
+            default => 'bin',
+        });
+        $path = $file->storeAs('divertext/'.$message->conversation_id, Str::uuid().'.'.$extension, 'local');
+        if (! $path) {
+            throw new \RuntimeException('The DiverText attachment could not be saved.');
+        }
+        $stored[] = ['disk' => 'local', 'path' => $path];
+        $message->attachments()->create([
+            'type' => $type,
+            'disk' => 'local',
+            'path' => $path,
+            'original_name' => mb_substr(basename(str_replace('\\', '/', $file->getClientOriginalName())), 0, 255),
+            'mime_type' => $file->getMimeType() ?: $file->getClientMimeType() ?: 'application/octet-stream',
+            'size_bytes' => $file->getSize() ?: 0,
+        ]);
+    }
+
+    public function attachment(Request $request, ChatConversation $conversation, ChatMessageAttachment $attachment)
+    {
+        $user = $this->actor($request);
+        $this->authorizeRoom($user, $conversation);
+        abort_unless($attachment->message()->where('conversation_id', $conversation->id)->exists(), 404);
+        abort_unless(Storage::disk($attachment->disk)->exists($attachment->path), 404);
+        app(FileMalwareScanner::class)->assertStoredFileSafe($attachment->disk, $attachment->path, 'divertext_'.$attachment->type, $user, $attachment);
+
+        return response()->file(Storage::disk($attachment->disk)->path($attachment->path), [
+            'Content-Type' => $attachment->mime_type,
+            'Content-Disposition' => "inline; filename*=UTF-8''".rawurlencode($attachment->original_name),
+            'Cache-Control' => 'private, max-age=3600',
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
     }
 
     public function read(Request $request, ChatConversation $conversation)

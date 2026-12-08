@@ -57,6 +57,7 @@ type EmployeesProps = {
     nextEmployeeId: string;
     employees: Employee[];
     stats: EmployeeStats;
+    canCreateEmployees: boolean;
     canManageEmployees: boolean;
     statusMessage?: string | null;
 };
@@ -93,10 +94,16 @@ type PersonalInfo = {
     emergencyRelationship: string;
     emergencyPhone: string;
     emergencyAddress: string;
+    sssNumber: string;
+    philhealthNumber: string;
+    pagibigNumber: string;
 };
 
 type EmployeePersonalInfo = Omit<PersonalInfo, 'emergencyAddress'> & {
     emergencyAddress: string | null;
+    sssNumber: string | null;
+    philhealthNumber: string | null;
+    pagibigNumber: string | null;
 };
 
 type EmployeeEditForm = PersonalInfo & {
@@ -141,6 +148,7 @@ export default function Employees({
     nextEmployeeId,
     employees,
     stats,
+    canCreateEmployees,
     canManageEmployees,
     statusMessage,
 }: EmployeesProps) {
@@ -248,6 +256,9 @@ export default function Employees({
         emergencyRelationship: '',
         emergencyPhone: '',
         emergencyAddress: '',
+        sssNumber: '',
+        philhealthNumber: '',
+        pagibigNumber: '',
     });
 
     const updatePersonalInfo = (field: keyof PersonalInfo, value: string) => {
@@ -423,6 +434,13 @@ export default function Employees({
                                 emergency_contact_address:
                                     personalInfo.emergencyAddress.trim() ||
                                     null,
+                                sss_number:
+                                    personalInfo.sssNumber.trim() || null,
+                                philhealth_number:
+                                    personalInfo.philhealthNumber.trim() ||
+                                    null,
+                                pagibig_number:
+                                    personalInfo.pagibigNumber.trim() || null,
                                 face_descriptor: face.embedding,
                                 face_liveness: face.live,
                                 face_antispoof: face.real,
@@ -501,6 +519,9 @@ export default function Employees({
             emergencyRelationship: details?.emergencyRelationship ?? '',
             emergencyPhone: details?.emergencyPhone ?? '',
             emergencyAddress: details?.emergencyAddress ?? '',
+            sssNumber: details?.sssNumber ?? '',
+            philhealthNumber: details?.philhealthNumber ?? '',
+            pagibigNumber: details?.pagibigNumber ?? '',
         });
     }, [selectedEmployee]);
 
@@ -553,6 +574,10 @@ export default function Employees({
                 emergency_contact_phone: employeeEditForm.emergencyPhone.trim(),
                 emergency_contact_address:
                     employeeEditForm.emergencyAddress.trim() || null,
+                sss_number: employeeEditForm.sssNumber.trim() || null,
+                philhealth_number:
+                    employeeEditForm.philhealthNumber.trim() || null,
+                pagibig_number: employeeEditForm.pagibigNumber.trim() || null,
             },
             {
                 preserveScroll: true,
@@ -598,15 +623,19 @@ export default function Employees({
                                         <Download className="size-4" />
                                         Export
                                     </button>
-                                    <Button
-                                        variant="contained"
-                                        startIcon={<Plus className="size-4" />}
-                                        onClick={() =>
-                                            setCreateEmployeeOpen(true)
-                                        }
-                                    >
-                                        Add Employee
-                                    </Button>
+                                    {canCreateEmployees && (
+                                        <Button
+                                            variant="contained"
+                                            startIcon={
+                                                <Plus className="size-4" />
+                                            }
+                                            onClick={() =>
+                                                setCreateEmployeeOpen(true)
+                                            }
+                                        >
+                                            Add Employee
+                                        </Button>
+                                    )}
                                 </div>
                             </header>
 
@@ -1374,6 +1403,76 @@ export default function Employees({
                                                         variant="subtitle1"
                                                         sx={{ fontWeight: 800 }}
                                                     >
+                                                        Government IDs
+                                                    </Typography>
+                                                    <Box
+                                                        sx={{
+                                                            display: 'grid',
+                                                            gridTemplateColumns:
+                                                                {
+                                                                    xs: '1fr',
+                                                                    sm: 'repeat(3, 1fr)',
+                                                                },
+                                                            gap: 2,
+                                                            mt: 2,
+                                                        }}
+                                                    >
+                                                        {[
+                                                            [
+                                                                'SSS number',
+                                                                selectedEmployee
+                                                                    .personalInformation
+                                                                    .sssNumber,
+                                                            ],
+                                                            [
+                                                                'PhilHealth number',
+                                                                selectedEmployee
+                                                                    .personalInformation
+                                                                    .philhealthNumber,
+                                                            ],
+                                                            [
+                                                                'Pag-IBIG number',
+                                                                selectedEmployee
+                                                                    .personalInformation
+                                                                    .pagibigNumber,
+                                                            ],
+                                                        ].map(
+                                                            ([
+                                                                label,
+                                                                value,
+                                                            ]) => (
+                                                                <Box
+                                                                    key={label}
+                                                                >
+                                                                    <Typography
+                                                                        variant="caption"
+                                                                        color="text.secondary"
+                                                                    >
+                                                                        {label}
+                                                                    </Typography>
+                                                                    <Typography
+                                                                        variant="body2"
+                                                                        sx={{
+                                                                            mt: 0.5,
+                                                                            fontWeight: 700,
+                                                                        }}
+                                                                    >
+                                                                        {value ||
+                                                                            'Not provided'}
+                                                                    </Typography>
+                                                                </Box>
+                                                            ),
+                                                        )}
+                                                    </Box>
+                                                </Box>
+
+                                                <Divider />
+
+                                                <Box>
+                                                    <Typography
+                                                        variant="subtitle1"
+                                                        sx={{ fontWeight: 800 }}
+                                                    >
                                                         Emergency Contact
                                                     </Typography>
                                                     <Box
@@ -1678,6 +1777,24 @@ export default function Employees({
                                                         'Current Address',
                                                         'text',
                                                         'address',
+                                                    ],
+                                                    [
+                                                        'sssNumber',
+                                                        'SSS Number',
+                                                        'text',
+                                                        'sss_number',
+                                                    ],
+                                                    [
+                                                        'philhealthNumber',
+                                                        'PhilHealth Number',
+                                                        'text',
+                                                        'philhealth_number',
+                                                    ],
+                                                    [
+                                                        'pagibigNumber',
+                                                        'Pag-IBIG Number',
+                                                        'text',
+                                                        'pagibig_number',
                                                     ],
                                                     [
                                                         'emergencyName',
@@ -2316,6 +2433,62 @@ export default function Employees({
                                 minRows={2}
                                 placeholder="Enter the employee's complete current address"
                             />
+
+                            <Divider />
+
+                            <Box>
+                                <Typography
+                                    variant="body1"
+                                    sx={{ fontWeight: 750 }}
+                                >
+                                    Government identification numbers
+                                </Typography>
+                                <Typography
+                                    variant="caption"
+                                    color="text.secondary"
+                                >
+                                    Optional during onboarding and editable
+                                    later
+                                </Typography>
+                            </Box>
+                            <Box
+                                sx={{
+                                    display: 'grid',
+                                    gridTemplateColumns: {
+                                        xs: '1fr',
+                                        sm: 'repeat(3, 1fr)',
+                                    },
+                                    gap: 2,
+                                }}
+                            >
+                                {[
+                                    ['sssNumber', 'SSS number'],
+                                    ['philhealthNumber', 'PhilHealth number'],
+                                    ['pagibigNumber', 'Pag-IBIG number'],
+                                ].map(([field, label]) => (
+                                    <TextField
+                                        key={field}
+                                        size="small"
+                                        label={label}
+                                        value={
+                                            personalInfo[
+                                                field as keyof PersonalInfo
+                                            ]
+                                        }
+                                        onChange={(event) =>
+                                            updatePersonalInfo(
+                                                field as keyof PersonalInfo,
+                                                event.target.value,
+                                            )
+                                        }
+                                        fullWidth
+                                        placeholder="Numbers and hyphens"
+                                        slotProps={{
+                                            htmlInput: { inputMode: 'numeric' },
+                                        }}
+                                    />
+                                ))}
+                            </Box>
 
                             <Divider />
 

@@ -19,7 +19,7 @@ use Inertia\Response;
 
 class CompanyAssetController extends Controller
 {
-    private const CATEGORIES = ['computer', 'headset', 'id_card', 'access_card', 'phone', 'peripheral', 'other'];
+    private const CATEGORIES = ['monitor', 'system_unit', 'headset', 'id_card', 'access_card', 'phone', 'peripheral', 'other'];
 
     private const CONDITIONS = ['new', 'good', 'fair', 'damaged', 'unusable'];
 
@@ -57,6 +57,7 @@ class CompanyAssetController extends Controller
             'scope' => $scope,
             'filters' => ['search' => $filters['search'] ?? '', 'category' => $filters['category'] ?? '', 'status' => $filters['status'] ?? '', 'condition' => $filters['condition'] ?? ''],
             'employees' => $canManage ? User::query()->where('status', 'active')->whereNotNull('username')->orderBy('name')->get(['id', 'name', 'username', 'role', 'profile_photo_path']) : [],
+            'formSuggestions' => $canManage ? $this->formSuggestions($actor) : [],
             'summary' => [
                 'total' => (clone $summaryBase)->count(),
                 'assigned' => (clone $summaryBase)->where('status', 'assigned')->count(),
@@ -201,6 +202,73 @@ class CompanyAssetController extends Controller
             'expected_return_at' => $assignment->expected_return_at?->toDateString(),
             'returned_at' => $assignment->returned_at?->toIso8601String(),
         ];
+    }
+
+    private function formSuggestions(User $actor): array
+    {
+        $recentByActor = CompanyAsset::query()
+            ->where('created_by', $actor->id)
+            ->latest('id')
+            ->limit(200)
+            ->get(['asset_tag', 'category', 'brand', 'name', 'location']);
+        $recentCompanyWide = CompanyAsset::query()
+            ->latest('id')
+            ->limit(500)
+            ->get(['asset_tag', 'category', 'brand', 'name', 'location']);
+
+        $sequences = [];
+        CompanyAsset::query()->pluck('asset_tag')->each(function (string $tag) use (&$sequences): void {
+            if (! preg_match('/^(.*?)(\d+)$/u', trim($tag), $matches)) {
+                return;
+            }
+
+            $key = mb_strtolower($matches[1]);
+            $number = (int) $matches[2];
+            $sequences[$key] = [
+                'max' => max($number, $sequences[$key]['max'] ?? 0),
+                'width' => max(strlen($matches[2]), $sequences[$key]['width'] ?? 0),
+            ];
+        });
+
+        $suggestions = [];
+        foreach (self::CATEGORIES as $category) {
+            $recent = $recentByActor->where('category', $category)->take(20)->values();
+            if ($recent->isEmpty()) {
+                $recent = $recentCompanyWide->where('category', $category)->take(20)->values();
+            }
+
+            $values = fn (string $field) => $recent->pluck($field)
+                ->filter(fn ($value) => is_string($value) && trim($value) !== '')
+                ->map(fn (string $value) => trim($value))
+                ->unique(fn (string $value) => mb_strtolower($value))
+                ->take(10)
+                ->values();
+
+            $assetTags = $recent->pluck('asset_tag')->map(function (string $tag) use ($sequences): ?array {
+                if (! preg_match('/^(.*?)(\d+)$/u', trim($tag), $matches)) {
+                    return null;
+                }
+
+                $sequence = $sequences[mb_strtolower($matches[1])] ?? null;
+                if (! $sequence) {
+                    return null;
+                }
+
+                return [
+                    'previous' => $tag,
+                    'next' => $matches[1].str_pad((string) ($sequence['max'] + 1), $sequence['width'], '0', STR_PAD_LEFT),
+                ];
+            })->filter()->unique('next')->take(8)->values();
+
+            $suggestions[$category] = [
+                'asset_tags' => $assetTags,
+                'brands' => $values('brand'),
+                'names' => $values('name'),
+                'locations' => $values('location'),
+            ];
+        }
+
+        return $suggestions;
     }
 
     private function manager(Request $request, RolePermissionService $permissions): User

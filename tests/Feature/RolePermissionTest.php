@@ -70,4 +70,13 @@ class RolePermissionTest extends TestCase
         $this->actingAs(User::factory()->create(['role' => 'manager', 'status' => 'active']))
             ->get('/role-permissions')->assertForbidden();
     }
+
+    public function test_it_support_has_employee_creation_without_employee_management_by_default(): void
+    {
+        $itSupport = User::factory()->create(['role' => 'it_support', 'status' => 'active']);
+        $service = app(RolePermissionService::class);
+
+        $this->assertTrue($service->can($itSupport, 'employees.create'));
+        $this->assertFalse($service->can($itSupport, 'employees.manage'));
+    }
 }

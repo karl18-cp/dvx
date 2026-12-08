@@ -3,6 +3,7 @@
 namespace App\Http\Requests;
 
 use App\Services\EmployeeRoleService;
+use App\Services\RolePermissionService;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -10,7 +11,7 @@ class StoreEmployeeRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return app(\App\Services\RolePermissionService::class)->can($this->user(), 'employees.manage');
+        return app(RolePermissionService::class)->can($this->user(), 'employees.create');
     }
 
     /**
@@ -36,6 +37,9 @@ class StoreEmployeeRequest extends FormRequest
             'emergency_contact_relationship' => ['required', 'string', 'max:100'],
             'emergency_contact_phone' => ['required', 'string', 'max:30'],
             'emergency_contact_address' => ['nullable', 'string', 'max:2000'],
+            'sss_number' => ['nullable', 'string', 'max:30', 'regex:/^[0-9\- ]*$/'],
+            'philhealth_number' => ['nullable', 'string', 'max:30', 'regex:/^[0-9\- ]*$/'],
+            'pagibig_number' => ['nullable', 'string', 'max:30', 'regex:/^[0-9\- ]*$/'],
             'face_descriptor' => ['required', 'array', 'min:128', 'max:2048'],
             'face_descriptor.*' => ['required', 'numeric', 'between:-10,10'],
             'face_liveness' => ['required', 'numeric', 'between:0.5,1'],

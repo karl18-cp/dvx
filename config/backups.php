@@ -14,5 +14,6 @@ return [
         'contracts' => ['disk' => 'local', 'path' => 'employee-contracts', 'label' => 'Employee contracts'],
         'call_recordings' => ['disk' => env('CALL_EVALUATION_RECORDING_DISK', 'local'), 'path' => 'call-evaluations', 'label' => 'Call recordings & evaluation files'],
         'accounting_attachments' => ['disk' => 'local', 'path' => 'accounting-documents', 'label' => 'Accounting attachments'],
+        'divertext_attachments' => ['disk' => 'local', 'path' => 'divertext', 'label' => 'DiverText photos & voice messages'],
     ],
 ];

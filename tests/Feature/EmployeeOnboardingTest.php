@@ -2,9 +2,12 @@
 
 namespace Tests\Feature;
 
+use App\Mail\EmployeeWelcome;
+use App\Models\Campaign;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Mail;
 use Tests\TestCase;
 
 class EmployeeOnboardingTest extends TestCase
@@ -14,11 +17,11 @@ class EmployeeOnboardingTest extends TestCase
     public function test_welcome_email_goes_to_new_employee_with_matching_temporary_password(): void
     {
         config(['mail.default' => 'smtp', 'mail.mailers.smtp.username' => 'sender@example.test', 'mail.mailers.smtp.password' => 'test-only', 'app.url' => 'https://dvx.test']);
-        \Illuminate\Support\Facades\Mail::fake();
+        Mail::fake();
         $admin = User::factory()->create(['username' => 'DVX001', 'role' => 'admin']);
         $this->actingAs($admin)->post(route('employees.store'), $this->payload())->assertRedirect(route('employees'));
         $employee = User::where('username', 'DVX002')->firstOrFail();
-        \Illuminate\Support\Facades\Mail::assertSent(\App\Mail\EmployeeWelcome::class, function ($mail) use ($employee) {
+        Mail::assertSent(EmployeeWelcome::class, function ($mail) use ($employee) {
             $this->assertTrue($mail->hasTo('jamie@divertex.test'));
             $this->assertSame('DVX002', $mail->employeeId);
             $this->assertTrue(Hash::check($mail->temporaryPassword, $employee->password));
@@ -29,14 +32,14 @@ class EmployeeOnboardingTest extends TestCase
 
             return true;
         });
-        \Illuminate\Support\Facades\Mail::assertSentCount(1);
+        Mail::assertSentCount(1);
     }
 
     public function test_failed_welcome_email_keeps_account_and_reports_failure_without_exposing_credentials(): void
     {
         config(['mail.default' => 'smtp', 'mail.mailers.smtp.username' => 'sender@example.test', 'mail.mailers.smtp.password' => 'test-only']);
-        \Illuminate\Support\Facades\Mail::shouldReceive('to')->once()->with('jamie@divertex.test')->andReturnSelf();
-        \Illuminate\Support\Facades\Mail::shouldReceive('send')->once()->andThrow(new \RuntimeException('SMTP unavailable'));
+        Mail::shouldReceive('to')->once()->with('jamie@divertex.test')->andReturnSelf();
+        Mail::shouldReceive('send')->once()->andThrow(new \RuntimeException('SMTP unavailable'));
         $admin = User::factory()->create(['username' => 'DVX001', 'role' => 'admin']);
         $this->actingAs($admin)->post(route('employees.store'), $this->payload())->assertRedirect()->assertSessionHas('status', fn ($message) => str_contains($message, 'welcome email could not be sent'));
         $employee = User::where('username', 'DVX002')->firstOrFail();
@@ -47,17 +50,17 @@ class EmployeeOnboardingTest extends TestCase
     public function test_invalid_onboarding_never_sends_credentials(): void
     {
         config(['mail.default' => 'smtp', 'mail.mailers.smtp.username' => 'sender@example.test', 'mail.mailers.smtp.password' => 'test-only']);
-        \Illuminate\Support\Facades\Mail::fake();
+        Mail::fake();
         $admin = User::factory()->create(['username' => 'DVX001', 'role' => 'admin']);
         $this->actingAs($admin)->post(route('employees.store'), $this->payload(['face_descriptor' => []]))->assertSessionHasErrors('face_descriptor');
-        \Illuminate\Support\Facades\Mail::assertNothingSent();
+        Mail::assertNothingSent();
         $this->assertDatabaseCount('users', 1);
     }
 
     public function test_trainee_onboarding_requires_an_active_campaign_and_enrolls_their_face(): void
     {
         $admin = User::factory()->create(['username' => 'DVX001', 'role' => 'admin']);
-        $campaign = \App\Models\Campaign::create(['name' => 'Trainee campaign', 'abbreviation' => 'TC', 'is_active' => false]);
+        $campaign = Campaign::create(['name' => 'Trainee campaign', 'abbreviation' => 'TC', 'is_active' => false]);
         $this->actingAs($admin)->post(route('employees.store'), $this->payload(['position' => 'Trainee']))->assertSessionHasErrors('training_campaign_id');
         $this->post(route('employees.store'), $this->payload(['position' => 'Trainee', 'training_campaign_id' => $campaign->id]))->assertSessionHasErrors('training_campaign_id');
         $campaign->update(['is_active' => true]);
@@ -96,10 +99,36 @@ class EmployeeOnboardingTest extends TestCase
             'user_id' => $employee->id,
             'phone' => '09171234567',
         ]);
+        $this->assertDatabaseHas('employee_government_details', [
+            'user_id' => $employee->id,
+            'sss_number' => '12-3456789-0',
+            'philhealth_number' => '12-345678901-2',
+            'pagibig_number' => '1234-5678-9012',
+            'updated_by' => $admin->id,
+        ]);
         $this->assertDatabaseHas('face_credentials', [
             'user_id' => $employee->id,
             'model_version' => 'human-3.3.6-faceres',
         ]);
+    }
+
+    public function test_it_support_can_onboard_an_employee_without_employee_edit_access(): void
+    {
+        config(['mail.default' => 'smtp', 'mail.mailers.smtp.username' => 'sender@example.test', 'mail.mailers.smtp.password' => 'test-only']);
+        Mail::fake();
+        $itSupport = User::factory()->create([
+            'username' => 'DVX001',
+            'role' => 'it_support',
+            'status' => 'active',
+        ]);
+
+        $this->actingAs($itSupport)->get(route('employees'))->assertOk();
+        $this->post(route('employees.store'), $this->payload())
+            ->assertRedirect(route('employees'));
+
+        $employee = User::query()->where('username', 'DVX002')->firstOrFail();
+        $this->assertSame('agent', $employee->role);
+        $this->put(route('employees.update', $employee), [])->assertForbidden();
     }
 
     public function test_invalid_face_enrollment_creates_no_employee_records(): void
@@ -156,6 +185,9 @@ class EmployeeOnboardingTest extends TestCase
                 'emergency_contact_relationship' => 'Sibling',
                 'emergency_contact_phone' => '09179876543',
                 'emergency_contact_address' => 'Quezon City',
+                'sss_number' => '34-5678901-2',
+                'philhealth_number' => '34-567890123-4',
+                'pagibig_number' => '9876-5432-1098',
             ])
             ->assertRedirect(route('employees'));
 
@@ -166,6 +198,9 @@ class EmployeeOnboardingTest extends TestCase
         $this->assertSame('suspended', $employee->status);
         $this->assertTrue(Hash::check('Renewed2026', $employee->password));
         $this->assertSame('Makati City', $employee->personalInformation->address);
+        $this->assertSame('34-5678901-2', $employee->governmentDetails->sss_number);
+        $this->assertSame('34-567890123-4', $employee->governmentDetails->philhealth_number);
+        $this->assertSame('9876-5432-1098', $employee->governmentDetails->pagibig_number);
 
         $this->post('/logout');
 
@@ -197,6 +232,9 @@ class EmployeeOnboardingTest extends TestCase
             'emergency_contact_relationship' => 'Sibling',
             'emergency_contact_phone' => '09179876543',
             'emergency_contact_address' => 'Quezon City',
+            'sss_number' => '12-3456789-0',
+            'philhealth_number' => '12-345678901-2',
+            'pagibig_number' => '1234-5678-9012',
             'face_descriptor' => array_fill(0, 128, 0.125),
             'face_liveness' => 0.91,
             'face_antispoof' => 0.94,

@@ -156,6 +156,55 @@ class AccountingPortalTest extends TestCase
         $this->post('/accounting/payroll', $this->payroll($employee, ['fixed_allowances' => '-1']))->assertSessionHasErrors('fixed_allowances');
     }
 
+    public function test_saved_employee_rates_prepare_all_cutoffs_and_only_deduct_at_month_end(): void
+    {
+        $accountant = $this->actor();
+        $employee = $this->actor('agent');
+        $employee->update(['name' => 'Configured Agent', 'username' => 'DVX777']);
+
+        $this->actingAs($accountant)->put('/accounting/payroll-settings/'.$employee->id, [
+            'regular_rate' => '120.00',
+            'basic_rate' => '100.00',
+            'fixed_allowance' => '1000.00',
+            'sss' => '100.00',
+            'philhealth' => '50.00',
+            'pagibig' => '25.00',
+            'withholding_tax' => '20.00',
+            'other_deductions' => '5.00',
+            'notes' => 'Recurring employee deduction',
+        ])->assertSessionHasNoErrors();
+
+        $this->assertDatabaseHas('employee_payroll_settings', [
+            'user_id' => $employee->id,
+            'regular_rate_cents' => 12000,
+            'basic_rate_cents' => 10000,
+            'sss_cents' => 10000,
+            'other_deductions_cents' => 500,
+        ]);
+
+        $this->post('/accounting/payroll/batch', [
+            'pay_month' => '2026-10',
+            'payout' => 'mid_month',
+            'regular_holidays' => '',
+            'special_holidays' => '',
+        ])->assertSessionHasNoErrors();
+        $midMonth = AccountingEntry::sole();
+        $this->assertSame(100000, $midMonth->gross_cents);
+        $this->assertSame(0, $midMonth->deduction_cents);
+
+        $this->post('/accounting/payroll/batch', [
+            'pay_month' => '2026-10',
+            'payout' => 'month_end',
+            'regular_holidays' => '',
+            'special_holidays' => '',
+        ])->assertSessionHasNoErrors();
+        $monthEnd = AccountingEntry::latest('id')->first();
+        $this->assertSame(20000, $monthEnd->deduction_cents);
+        $this->assertSame(80000, $monthEnd->net_cents);
+        $this->assertDatabaseCount('accounting_entries', 2);
+        $this->assertDatabaseHas('activity_logs', ['action' => 'Employee payroll settings updated', 'subject_id' => $employee->id]);
+    }
+
     public function test_payment_requires_approval_reference_and_is_immutable(): void
     {
         $this->actingAs($this->actor())->post('/accounting/payroll', $this->payroll($this->actor('agent')));

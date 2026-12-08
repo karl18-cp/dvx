@@ -10,6 +10,7 @@ use App\Services\AccountStatusService;
 use App\Services\EmployeeNumberService;
 use App\Services\EmployeeRoleService;
 use App\Services\EmployeeWelcomeService;
+use App\Services\RolePermissionService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -22,9 +23,12 @@ class EmployeeController extends Controller
 {
     public function index(Request $request): Response
     {
-        abort_unless(app(\App\Services\RolePermissionService::class)->can($request->user(), 'employees.view'), 403);
+        $permissions = app(RolePermissionService::class);
+        $canCreateEmployees = $permissions->can($request->user(), 'employees.create');
+        $canManageEmployees = $permissions->can($request->user(), 'employees.manage');
+        abort_unless($permissions->can($request->user(), 'employees.view') || $canCreateEmployees, 403);
         $employees = User::query()
-            ->with(['personalInformation', 'campaignSchedule:id,name'])
+            ->with(['personalInformation', 'governmentDetails', 'campaignSchedule:id,name'])
             ->whereNotNull('username')
             ->orderBy('username')
             ->get()
@@ -50,15 +54,19 @@ class EmployeeController extends Controller
                     'emergencyRelationship' => $user->personalInformation->emergency_contact_relationship,
                     'emergencyPhone' => $user->personalInformation->emergency_contact_phone,
                     'emergencyAddress' => $user->personalInformation->emergency_contact_address,
+                    'sssNumber' => $user->governmentDetails?->sss_number,
+                    'philhealthNumber' => $user->governmentDetails?->philhealth_number,
+                    'pagibigNumber' => $user->governmentDetails?->pagibig_number,
                 ] : null,
             ]);
 
         return Inertia::render('employees', [
             'trainingCampaigns' => Campaign::where('is_active', true)->orderBy('name')->get(['id', 'name']),
-            'createTrainee' => $request->query('create') === 'trainee',
+            'createTrainee' => $canCreateEmployees && $request->query('create') === 'trainee',
             'nextEmployeeId' => app(EmployeeNumberService::class)->next(),
             'nextTraineeId' => app(EmployeeNumberService::class)->next(trainee: true),
-            'canManageEmployees' => app(\App\Services\RolePermissionService::class)->can($request->user(), 'employees.manage'),
+            'canCreateEmployees' => $canCreateEmployees,
+            'canManageEmployees' => $canManageEmployees,
             'statusMessage' => $request->session()->get('status'),
             'employees' => $employees,
             'stats' => [
@@ -76,7 +84,8 @@ class EmployeeController extends Controller
     {
         $data = $request->validated();
 
-        $user = DB::transaction(function () use ($data): User {
+        $actorId = $request->user()->id;
+        $user = DB::transaction(function () use ($data, $actorId): User {
             $employeeId = app(EmployeeNumberService::class)->next(trainee: $data['position'] === 'Trainee', allocate: true);
 
             $role = $this->roleValue($data['position']);
@@ -105,6 +114,13 @@ class EmployeeController extends Controller
                 'emergency_contact_relationship' => $data['emergency_contact_relationship'],
                 'emergency_contact_phone' => $data['emergency_contact_phone'],
                 'emergency_contact_address' => $data['emergency_contact_address'] ?? null,
+            ]);
+
+            $user->governmentDetails()->create([
+                'sss_number' => $data['sss_number'] ?? null,
+                'philhealth_number' => $data['philhealth_number'] ?? null,
+                'pagibig_number' => $data['pagibig_number'] ?? null,
+                'updated_by' => $actorId,
             ]);
 
             $user->faceCredential()->create([
@@ -163,6 +179,16 @@ class EmployeeController extends Controller
                     'emergency_contact_address' => $data['emergency_contact_address'] ?? null,
                 ],
             );
+
+            $employee->governmentDetails()->updateOrCreate(
+                ['user_id' => $employee->id],
+                [
+                    'sss_number' => $data['sss_number'] ?? null,
+                    'philhealth_number' => $data['philhealth_number'] ?? null,
+                    'pagibig_number' => $data['pagibig_number'] ?? null,
+                    'updated_by' => $request->user()->id,
+                ],
+            );
         });
 
         return to_route('employees')->with('status', 'Employee information updated successfully.');
@@ -170,7 +196,7 @@ class EmployeeController extends Controller
 
     public function updateRole(Request $request, User $employee, EmployeeRoleService $roles): RedirectResponse
     {
-        abort_unless(app(\App\Services\RolePermissionService::class)->can($request->user(), 'employees.manage'), 403);
+        abort_unless(app(RolePermissionService::class)->can($request->user(), 'employees.manage'), 403);
         $data = $request->validate(['position' => ['required', Rule::in(array_keys(EmployeeRoleService::ROLES))]]);
         $roles->change($request->user(), $employee, $this->roleValue($data['position']));
 

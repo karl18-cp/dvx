@@ -20,7 +20,16 @@ class DiverTextService
 
     public function people(User $user): Builder
     {
-        return $user->role === 'team_leader' ? app(TeamLeaderWorkspaceService::class)->members($user) : User::query();
+        // Keep the people picker, direct-message authorization, and group-member
+        // authorization on one source of truth. DiverText is company-wide, so a
+        // team leader's management scope must not limit who they can message.
+        // Failed trainee accounts and inactive employee accounts stay hidden.
+        return User::query()
+            ->where('users.status', 'active')
+            ->where(function (Builder $query) {
+                $query->where('users.role', '!=', 'trainee')
+                    ->orWhereIn('users.training_status', ['in_training', 'graduated']);
+            });
     }
 
     public function visible(User $user): Builder
@@ -45,7 +54,7 @@ class DiverTextService
             ChatConversation::firstOrCreate(['conversation_key' => 'team:'.$team->id], ['type' => 'team', 'team_id' => $team->id]);
         }
 
-        return $this->visible($user)->with(['firstUser', 'secondUser', 'team.campaign', 'latestMessage'])->withCount(['members', 'messages as unread_count' => fn ($q) => $this->unread($q, $user)])->get()
+        return $this->visible($user)->with(['firstUser', 'secondUser', 'team.campaign', 'latestMessage.attachments'])->withCount(['members', 'messages as unread_count' => fn ($q) => $this->unread($q, $user)])->get()
             ->sortByDesc(fn ($room) => $room->latestMessage?->id ?? 0)->values()->map(fn ($room) => $this->room($room, $user));
     }
 
@@ -57,6 +66,23 @@ class DiverTextService
         $name = $room->type === 'team' ? $room->team->name : ($group ? $room->name : ($peer?->name ?? 'Former employee'));
         $subtitle = $room->type === 'team' ? ($room->team->campaign?->name ?? 'Team chat') : ($group ? ((int) ($room->members_count ?: $room->members()->count())).' members' : ($peer?->username ?? 'Direct message'));
 
-        return ['id' => $room->id, 'type' => $room->type, 'name' => $name, 'subtitle' => $subtitle, 'avatar' => $room->type === 'direct' ? ($peer?->avatar ?? '') : '', 'can_send' => $room->type !== 'direct' || $peer?->status === 'active', 'can_manage_members' => $group && $room->created_by === $user->id, 'unread_count' => (int) ($room->unread_count ?? 0), 'latest_message' => $room->latestMessage ? ['body' => mb_substr($room->latestMessage->body, 0, 100), 'sender_name' => $room->latestMessage->sender_name, 'created_at' => $room->latestMessage->created_at] : null];
+        $latestBody = null;
+        if ($room->latestMessage) {
+            $room->latestMessage->loadMissing('attachments');
+            $latestBody = trim($room->latestMessage->body);
+            if ($latestBody === '') {
+                $images = $room->latestMessage->attachments->where('type', 'image')->count();
+                $audio = $room->latestMessage->attachments->where('type', 'audio')->count();
+                $files = $room->latestMessage->attachments->where('type', 'file')->count();
+                $latestBody = match (true) {
+                    $images > 0 => $images === 1 ? 'Photo' : $images.' photos',
+                    $audio > 0 => $audio === 1 ? 'Voice message' : $audio.' audio files',
+                    $files > 0 => $files === 1 ? 'File' : $files.' files',
+                    default => 'Attachment',
+                };
+            }
+        }
+
+        return ['id' => $room->id, 'type' => $room->type, 'name' => $name, 'subtitle' => $subtitle, 'avatar' => $room->type === 'direct' ? ($peer?->avatar ?? '') : '', 'can_send' => $room->type !== 'direct' || $peer?->status === 'active', 'can_manage_members' => $group && $room->created_by === $user->id, 'unread_count' => (int) ($room->unread_count ?? 0), 'latest_message' => $room->latestMessage ? ['body' => mb_substr($latestBody, 0, 100), 'sender_name' => $room->latestMessage->sender_name, 'created_at' => $room->latestMessage->created_at] : null];
     }
 }

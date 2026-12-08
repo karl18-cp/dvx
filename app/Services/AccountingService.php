@@ -3,9 +3,11 @@
 namespace App\Services;
 
 use App\Models\AccountingEntry;
+use App\Models\EmployeePayrollSetting;
 use App\Models\TrainingPlan;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 class AccountingService
@@ -66,6 +68,74 @@ class AccountingService
 
             return $entry;
         });
+    }
+
+    public function batchPayroll(User $actor, array $cutoff): array
+    {
+        $this->authorizePayroll($actor);
+        $employees = User::query()->with('payrollSetting')
+            ->where('status', 'active')->where('role', '!=', 'trainee')->whereNotNull('username')
+            ->orderBy('id')->get();
+        $created = 0;
+        $skipped = [];
+        $unconfigured = 0;
+
+        foreach ($employees as $employee) {
+            if (! $employee->payrollSetting) {
+                $unconfigured++;
+
+                continue;
+            }
+            $payload = [
+                'request_key' => (string) Str::uuid(),
+                'user_id' => $employee->id,
+                'description' => 'Payroll · '.$cutoff['pay_month'].' · '.($cutoff['payout'] === 'month_end' ? 'month end' : '15th'),
+                'calculation' => 'workbook',
+                'pay_month' => $cutoff['pay_month'],
+                'payout' => $cutoff['payout'],
+                'regular_holidays' => $cutoff['regular_holidays'] ?? '',
+                'special_holidays' => $cutoff['special_holidays'] ?? '',
+                ...$this->payrollSettingInputs($employee->payrollSetting, $cutoff['payout']),
+            ];
+            try {
+                $this->payroll($actor, $payload);
+                $created++;
+            } catch (ValidationException $exception) {
+                $skipped[] = $employee->name.': '.collect($exception->errors())->flatten()->first();
+            }
+        }
+
+        $details = [];
+        if ($unconfigured > 0) {
+            $details[] = $unconfigured.' active employee(s) need payroll rates';
+        }
+        if ($skipped) {
+            $details[] = count($skipped).' employee(s) skipped because a draft already exists or payroll needs review';
+        }
+        $message = $created.' payroll draft(s) prepared from attendance and saved employee rates.';
+        if ($details) {
+            $message .= ' '.implode('; ', $details).'.';
+        }
+
+        return compact('created', 'unconfigured', 'skipped', 'message');
+    }
+
+    public function payrollSettingInputs(EmployeePayrollSetting $setting, string $payout): array
+    {
+        $amount = fn (int $cents): string => number_format($cents / 100, 2, '.', '');
+        $monthEnd = $payout === 'month_end';
+
+        return [
+            'regular_rate' => $amount($setting->regular_rate_cents),
+            'basic_rate' => $amount($setting->basic_rate_cents),
+            'fixed_allowances' => $amount($setting->fixed_allowance_cents),
+            'sss' => $amount($monthEnd ? $setting->sss_cents : 0),
+            'philhealth' => $amount($monthEnd ? $setting->philhealth_cents : 0),
+            'pagibig' => $amount($monthEnd ? $setting->pagibig_cents : 0),
+            'withholding_tax' => $amount($monthEnd ? $setting->withholding_tax_cents : 0),
+            'other_deductions' => $amount($monthEnd ? $setting->other_deductions_cents : 0),
+            'notes' => $setting->notes,
+        ];
     }
 
     public function allowancePreview(TrainingPlan $plan, User $trainee, string $cutoff): array

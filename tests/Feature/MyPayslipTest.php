@@ -78,6 +78,14 @@ class MyPayslipTest extends TestCase
         $this->actingAs($employee)->get('/my-payslips')->assertInertia(fn (Assert $page) => $page->has('payslips.data', 0));
         $legacy = $this->payslip($employee, ['source_snapshot' => null]);
         $this->getJson('/my-payslips/'.$legacy->id)->assertOk()->assertJsonPath('earnings', null)->assertJsonPath('deductions', null)->assertJsonPath('attendance', []);
+        $partial = $this->payslip($employee, ['source_snapshot' => ['employee_name' => ['invalid'], 'payroll' => ['version' => 1, 'earnings' => 'invalid', 'deductions' => [['label' => 'Missing amount']], 'attendance' => ['rows' => [['date' => '2026-10-11', 'status' => 'present']]]]]]);
+        $this->getJson('/my-payslips/'.$partial->id)->assertOk()
+            ->assertJsonPath('employee_name', $employee->name)
+            ->assertJsonPath('earnings', null)
+            ->assertJsonPath('deductions', null)
+            ->assertJsonPath('attendance.0.worked_minutes', 0)
+            ->assertJsonPath('attendance.0.total_minutes', 0);
+        $partial->delete();
         foreach (range(1, 12) as $i) {
             $this->payslip($employee);
         }

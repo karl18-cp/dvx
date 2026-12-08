@@ -2,7 +2,16 @@
 
 namespace Tests\Feature;
 
-use App\Models\{Announcement, CallEvaluation, Campaign, CoachingRecord, EmployeeForm, EmployeeFormResponse, Team, TeamLeaderAssignment, TeamMember, User};
+use App\Models\Announcement;
+use App\Models\CallEvaluation;
+use App\Models\Campaign;
+use App\Models\CoachingRecord;
+use App\Models\EmployeeForm;
+use App\Models\EmployeeFormResponse;
+use App\Models\Team;
+use App\Models\TeamLeaderAssignment;
+use App\Models\TeamMember;
+use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
 use Inertia\Testing\AssertableInertia as Assert;
@@ -27,6 +36,7 @@ class TeamLeaderAccessTest extends TestCase
             $teams[] = $team;
         }
         TeamLeaderAssignment::create(['user_id' => $leader->id, 'team_id' => $teams[0]->id]);
+
         return [$leader, $admin, ...$agents, ...$teams];
     }
 
@@ -47,20 +57,19 @@ class TeamLeaderAccessTest extends TestCase
         $this->actingAs($admin)->get('/ranking')->assertInertia(fn (Assert $p) => $p->has('leaders', 2));
     }
 
-    public function test_chat_search_direct_urls_and_unread_follow_current_membership(): void
+    public function test_chat_is_company_wide_while_management_access_remains_team_scoped(): void
     {
-        [$leader, , $own, $other, , $otherTeam] = $this->context();
-        $this->actingAs($leader)->getJson('/divertext/people')->assertJsonCount(1)->assertJsonPath('0.id', $own->id);
-        $this->postJson('/divertext/direct', ['user_id' => $other->id])->assertForbidden();
+        [$leader, $admin, $own, $other, , $otherTeam] = $this->context();
+        $people = $this->actingAs($leader)->getJson('/divertext/people')->assertJsonCount(3)->json();
+        $this->assertEqualsCanonicalizing([$admin->id, $own->id, $other->id], collect($people)->pluck('id')->all());
+        $this->postJson('/divertext/direct', ['user_id' => $other->id])->assertOk();
         $room = $this->postJson('/divertext/direct', ['user_id' => $own->id])->assertOk()->json('id');
         $this->actingAs($own)->postJson("/divertext/$room/messages", ['request_id' => Str::uuid(), 'body' => 'Team message'])->assertOk();
         $this->actingAs($leader)->getJson('/divertext/unread')->assertJsonPath('count', 1);
         TeamMember::where('user_id', $own->id)->update(['team_id' => $otherTeam->id]);
-        $this->getJson('/divertext/people')->assertExactJson([]);
-        $this->getJson("/divertext/$room/messages")->assertForbidden();
-        $this->postJson("/divertext/$room/messages", ['request_id' => Str::uuid(), 'body' => 'No'])->assertForbidden();
-        $this->patchJson("/divertext/$room/read", ['message_id' => 1])->assertForbidden();
-        $this->getJson('/divertext/unread')->assertJsonPath('count', 0);
+        $this->getJson('/divertext/people')->assertJsonCount(3);
+        $this->getJson("/divertext/$room/messages")->assertOk();
+        $this->postJson("/divertext/$room/messages", ['request_id' => Str::uuid(), 'body' => 'Still connected'])->assertOk();
     }
 
     public function test_qa_coaching_filters_exports_and_old_records_cannot_escape_current_team_scope(): void

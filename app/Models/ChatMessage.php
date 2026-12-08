@@ -22,4 +22,14 @@ class ChatMessage extends Model
     {
         return $this->belongsTo(User::class, 'sender_id');
     }
+
+    public function conversation()
+    {
+        return $this->belongsTo(ChatConversation::class, 'conversation_id');
+    }
+
+    public function attachments()
+    {
+        return $this->hasMany(ChatMessageAttachment::class, 'message_id');
+    }
 }

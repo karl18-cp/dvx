@@ -13,10 +13,14 @@ export async function chatRequest<T>(
         signal,
         headers: {
             Accept: 'application/json',
-            'Content-Type': 'application/json',
+            ...(data instanceof FormData
+                ? {}
+                : { 'Content-Type': 'application/json' }),
             'X-XSRF-TOKEN': decodeURIComponent(token ?? ''),
         },
-        ...(data !== undefined ? { body: JSON.stringify(data) } : {}),
+        ...(data !== undefined
+            ? { body: data instanceof FormData ? data : JSON.stringify(data) }
+            : {}),
     });
 
     if (!response.ok) {

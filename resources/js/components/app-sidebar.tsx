@@ -411,6 +411,7 @@ export function AppSidebar() {
         isManager ||
         [
             'employees.view',
+            'employees.create',
             'trainees.manage',
             'sanctions.manage',
             'schedules.manage',
@@ -820,25 +821,35 @@ export function AppSidebar() {
                                 label="Management"
                                 icon={Layers3}
                                 items={managementItems.filter((item) => {
-                                    const required: Record<string, string> = {
-                                        '/audit-trail': 'audit.view',
-                                        '/backup-recovery': 'backups.manage',
-                                        '/operations-health': 'operations.view',
-                                        '/document-expirations':
+                                    const required: Record<string, string[]> = {
+                                        '/audit-trail': ['audit.view'],
+                                        '/backup-recovery': ['backups.manage'],
+                                        '/operations-health': [
+                                            'operations.view',
+                                        ],
+                                        '/document-expirations': [
                                             'compliance_documents.manage',
-                                        '/management/interview-calendar':
+                                        ],
+                                        '/management/interview-calendar': [
                                             'recruitment.manage',
-                                        '/campaign-schedules':
+                                        ],
+                                        '/campaign-schedules': [
                                             'schedules.manage',
-                                        '/employees': 'employees.view',
-                                        '/trainees': 'trainees.manage',
-                                        '/teams': 'schedules.manage',
-                                        '/campaigns': 'schedules.manage',
-                                        '/sanctions': 'sanctions.manage',
+                                        ],
+                                        '/employees': [
+                                            'employees.view',
+                                            'employees.create',
+                                        ],
+                                        '/trainees': ['trainees.manage'],
+                                        '/teams': ['schedules.manage'],
+                                        '/campaigns': ['schedules.manage'],
+                                        '/sanctions': ['sanctions.manage'],
                                     };
+
                                     if (item.href && required[item.href]) {
-                                        return can(required[item.href]);
+                                        return required[item.href].some(can);
                                     }
+
                                     return auth.user.role === 'admin';
                                 })}
                                 open={managementOpen}

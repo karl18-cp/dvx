@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Mail\PayslipMail;
 use App\Models\AccountingEntry;
+use App\Models\EmployeePayrollSetting;
 use App\Models\TrainingPlan;
 use App\Models\User;
 use App\Services\AccountingService;
@@ -40,7 +41,7 @@ class AccountingController extends Controller
             'section' => $section,
             'entries' => $entries,
             'summary' => collect(['draft', 'for_review', 'approved', 'locked', 'paid'])->mapWithKeys(fn ($status) => [$status => (int) AccountingEntry::where('status', $status)->sum('net_cents')]),
-            'employees' => User::where('role', '!=', 'trainee')->whereNotNull('username')->orderBy('name')->get(['id', 'name', 'username', 'status']),
+            'employees' => User::with('payrollSetting')->where('role', '!=', 'trainee')->whereNotNull('username')->orderBy('name')->get(['id', 'name', 'username', 'role', 'status']),
             'contractEmployees' => User::whereNotNull('username')->orderBy('name')->get(['id', 'name', 'username', 'role', 'status']),
             'enrollments' => DB::table('training_plan_enrollments as e')->join('users as u', 'u.id', '=', 'e.user_id')->join('training_plans as p', 'p.id', '=', 'e.training_plan_id')->select('u.id as user_id', 'u.name', 'u.username', 'p.id as plan_id', 'p.name as plan_name')->orderBy('u.name')->get(),
             'filters' => $filters, 'statusMessage' => $request->session()->get('status'),
@@ -66,6 +67,64 @@ class AccountingController extends Controller
         $service->payroll($request->user(), $data);
 
         return back()->with('status', 'Payroll draft saved for review. No payment has been recorded.');
+    }
+
+    public function payrollSetting(Request $request, User $employee, AccountingService $service)
+    {
+        $service->authorizePayroll($request->user());
+        abort_if($employee->role === 'trainee', 422, 'Trainee compensation is configured through training plans.');
+        $data = $request->validate([
+            'regular_rate' => ['required', 'string', 'regex:/^\d{1,7}(\.\d{1,2})?$/'],
+            'basic_rate' => ['required', 'string', 'regex:/^\d{1,7}(\.\d{1,2})?$/'],
+            'fixed_allowance' => ['required', 'string', 'regex:/^\d{1,7}(\.\d{1,2})?$/'],
+            'sss' => ['required', 'string', 'regex:/^\d{1,7}(\.\d{1,2})?$/'],
+            'philhealth' => ['required', 'string', 'regex:/^\d{1,7}(\.\d{1,2})?$/'],
+            'pagibig' => ['required', 'string', 'regex:/^\d{1,7}(\.\d{1,2})?$/'],
+            'withholding_tax' => ['required', 'string', 'regex:/^\d{1,7}(\.\d{1,2})?$/'],
+            'other_deductions' => ['required', 'string', 'regex:/^\d{1,7}(\.\d{1,2})?$/'],
+            'notes' => ['nullable', 'string', 'max:3000'],
+        ]);
+        $basic = $service->money($data['basic_rate']);
+        $regular = $service->money($data['regular_rate']);
+        if ($regular * 100 < $basic * 110) {
+            throw ValidationException::withMessages(['regular_rate' => 'Regular rate must cover basic pay plus its 10% night differential.']);
+        }
+        if ($service->money($data['other_deductions']) > 0 && blank($data['notes'] ?? null)) {
+            throw ValidationException::withMessages(['notes' => 'Explain the recurring other deduction.']);
+        }
+
+        $setting = EmployeePayrollSetting::updateOrCreate(['user_id' => $employee->id], [
+            'regular_rate_cents' => $regular,
+            'basic_rate_cents' => $basic,
+            'fixed_allowance_cents' => $service->money($data['fixed_allowance']),
+            'sss_cents' => $service->money($data['sss']),
+            'philhealth_cents' => $service->money($data['philhealth']),
+            'pagibig_cents' => $service->money($data['pagibig']),
+            'withholding_tax_cents' => $service->money($data['withholding_tax']),
+            'other_deductions_cents' => $service->money($data['other_deductions']),
+            'notes' => $data['notes'] ?? null,
+            'updated_by' => $request->user()->id,
+        ]);
+        app(AuditLogService::class)->record($request->user(), 'payroll', 'Employee payroll settings updated', $setting, metadata: ['employee_id' => $employee->id], subjectId: $employee->id);
+
+        return back()->with('status', $employee->name.' payroll rates and monthly deductions were saved.');
+    }
+
+    public function batchPayroll(Request $request, AccountingService $service)
+    {
+        $service->authorizePayroll($request->user());
+        $data = $request->validate([
+            'pay_month' => ['required', 'date_format:Y-m'],
+            'payout' => ['required', Rule::in(['mid_month', 'month_end'])],
+            'regular_holidays' => ['nullable', 'string', 'max:500'],
+            'special_holidays' => ['nullable', 'string', 'max:500'],
+        ]);
+        $result = $service->batchPayroll($request->user(), $data);
+        if ($result['created'] === 0) {
+            throw ValidationException::withMessages(['batch' => $result['message']]);
+        }
+
+        return back()->with('status', $result['message']);
     }
 
     public function payrollAttendance(Request $request, AccountingService $service)

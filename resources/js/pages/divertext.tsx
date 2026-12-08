@@ -10,15 +10,24 @@ import {
 } from '@mui/material';
 import {
     ArrowLeft,
+    Download,
+    FileText,
+    ImagePlus,
     MessageCircle,
     MessagesSquare,
+    Mic,
+    Paperclip,
     Plus,
     RefreshCw,
     Search,
     Send,
+    Square,
+    Trash2,
     UserRoundCog,
     Users,
     X,
+    ZoomIn,
+    ZoomOut,
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
@@ -48,7 +57,18 @@ type Message = {
     avatar: string;
     body: string;
     created_at: string;
+    attachments: {
+        id: number;
+        type: 'image' | 'audio' | 'file';
+        name: string;
+        mime_type: string;
+        size_bytes: number;
+        url: string;
+    }[];
 };
+type PendingPhoto = { file: File; url: string };
+type PendingAudio = { file: File; url: string };
+type PendingFile = { file: File };
 type Person = {
     id: number;
     name: string;
@@ -73,6 +93,17 @@ const timeLabel = (value: string) =>
         hour: 'numeric',
         minute: '2-digit',
     });
+const fileSizeLabel = (bytes: number) => {
+    if (bytes < 1024) {
+        return `${bytes} B`;
+    }
+
+    if (bytes < 1024 * 1024) {
+        return `${Math.ceil(bytes / 1024)} KB`;
+    }
+
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+};
 
 function ChatAvatar({
     name,
@@ -95,9 +126,11 @@ function ChatAvatar({
 
 export default function DiverText({
     initialRooms,
+    initialRoomId = null,
     embedded = false,
 }: {
     initialRooms: Room[];
+    initialRoomId?: number | null;
     embedded?: boolean;
 }) {
     const { auth } = usePage<{ auth: Auth }>().props;
@@ -111,6 +144,15 @@ export default function DiverText({
     const [olderLoading, setOlderLoading] = useState(false);
     const [hasOlder, setHasOlder] = useState(false);
     const [sending, setSending] = useState(false);
+    const [pendingPhotos, setPendingPhotos] = useState<PendingPhoto[]>([]);
+    const [pendingAudio, setPendingAudio] = useState<PendingAudio | null>(null);
+    const [pendingFiles, setPendingFiles] = useState<PendingFile[]>([]);
+    const [imageViewer, setImageViewer] = useState<
+        Message['attachments'][number] | null
+    >(null);
+    const [imageZoom, setImageZoom] = useState(1);
+    const [recording, setRecording] = useState(false);
+    const [recordingSeconds, setRecordingSeconds] = useState(0);
     const [error, setError] = useState('');
     const [listError, setListError] = useState('');
     const [newOpen, setNewOpen] = useState(false);
@@ -138,6 +180,13 @@ export default function DiverText({
         id: string;
     } | null>(null);
     const mounted = useRef(true);
+    const photoInput = useRef<HTMLInputElement>(null);
+    const fileInput = useRef<HTMLInputElement>(null);
+    const mediaRecorder = useRef<MediaRecorder | null>(null);
+    const mediaStream = useRef<MediaStream | null>(null);
+    const audioChunks = useRef<Blob[]>([]);
+    const recordingTimer = useRef<ReturnType<typeof setInterval> | null>(null);
+    const openedFromNotification = useRef<number | null>(null);
     const roomId = selected?.id;
     useEffect(() => {
         mounted.current = true;
@@ -145,6 +194,16 @@ export default function DiverText({
         return () => {
             mounted.current = false;
             active.current = null;
+
+            if (recordingTimer.current) {
+                clearInterval(recordingTimer.current);
+            }
+
+            if (mediaRecorder.current?.state === 'recording') {
+                mediaRecorder.current.stop();
+            }
+
+            mediaStream.current?.getTracks().forEach((track) => track.stop());
         };
     }, []);
 
@@ -383,35 +442,38 @@ export default function DiverText({
         }
 
         const controller = new AbortController();
-        const timer = window.setTimeout(async () => {
-            setPeopleLoading(true);
-            setPeopleError('');
+        const timer = window.setTimeout(
+            async () => {
+                setPeopleLoading(true);
+                setPeopleError('');
 
-            try {
-                const data = await chatRequest<Person[]>(
-                    `/divertext/people?search=${encodeURIComponent(peopleSearch)}`,
-                    'GET',
-                    undefined,
-                    controller.signal,
-                );
-
-                if (!controller.signal.aborted) {
-                    setPeople(data);
-                }
-            } catch (reason) {
-                if (!controller.signal.aborted) {
-                    setPeopleError(
-                        reason instanceof Error
-                            ? reason.message
-                            : 'Unable to search employees.',
+                try {
+                    const data = await chatRequest<Person[]>(
+                        `/divertext/people?search=${encodeURIComponent(peopleSearch)}`,
+                        'GET',
+                        undefined,
+                        controller.signal,
                     );
+
+                    if (!controller.signal.aborted) {
+                        setPeople(data);
+                    }
+                } catch (reason) {
+                    if (!controller.signal.aborted) {
+                        setPeopleError(
+                            reason instanceof Error
+                                ? reason.message
+                                : 'Unable to search employees.',
+                        );
+                    }
+                } finally {
+                    if (!controller.signal.aborted) {
+                        setPeopleLoading(false);
+                    }
                 }
-            } finally {
-                if (!controller.signal.aborted) {
-                    setPeopleLoading(false);
-                }
-            }
-        }, 250);
+            },
+            peopleSearch.trim() === '' ? 0 : 250,
+        );
 
         return () => {
             window.clearTimeout(timer);
@@ -419,20 +481,87 @@ export default function DiverText({
         };
     }, [newOpen, groupOpen, manageOpen, peopleSearch]);
 
-    const choose = (room: Room) => {
-        if (active.current === room.id) {
+    const clearPendingMedia = useCallback(() => {
+        setPendingPhotos((current) => {
+            current.forEach((photo) => URL.revokeObjectURL(photo.url));
+
+            return [];
+        });
+        setPendingAudio((current) => {
+            if (current) {
+                URL.revokeObjectURL(current.url);
+            }
+
+            return null;
+        });
+        setPendingFiles([]);
+
+        if (recordingTimer.current) {
+            clearInterval(recordingTimer.current);
+            recordingTimer.current = null;
+        }
+
+        if (mediaRecorder.current?.state === 'recording') {
+            mediaRecorder.current.onstop = null;
+            mediaRecorder.current.stop();
+        }
+
+        mediaStream.current?.getTracks().forEach((track) => track.stop());
+        mediaStream.current = null;
+        mediaRecorder.current = null;
+        audioChunks.current = [];
+        setRecording(false);
+        setRecordingSeconds(0);
+    }, []);
+    const choose = useCallback(
+        (room: Room) => {
+            if (active.current === room.id) {
+                return;
+            }
+
+            clearPendingMedia();
+            pendingSend.current = null;
+            active.current = room.id;
+            loaded.current = [];
+            atBottom.current = true;
+            setSelected(room);
+            setMessages([]);
+            setLoading(true);
+            setHasOlder(false);
+            setError('');
+        },
+        [clearPendingMedia],
+    );
+    useEffect(() => {
+        if (
+            !initialRoomId ||
+            openedFromNotification.current === initialRoomId
+        ) {
             return;
         }
 
-        active.current = room.id;
-        loaded.current = [];
-        atBottom.current = true;
-        setSelected(room);
-        setMessages([]);
-        setLoading(true);
-        setHasOlder(false);
-        setError('');
-    };
+        const room = rooms.find((item) => item.id === initialRoomId);
+
+        if (room) {
+            openedFromNotification.current = initialRoomId;
+            choose(room);
+        }
+    }, [choose, initialRoomId, rooms]);
+    useEffect(() => {
+        window.dispatchEvent(
+            new CustomEvent('divertext:active-room', {
+                detail: { roomId: roomId ?? null },
+            }),
+        );
+
+        return () => {
+            window.dispatchEvent(
+                new CustomEvent('divertext:active-room', {
+                    detail: { roomId: null },
+                }),
+            );
+        };
+    }, [roomId]);
     const start = async (person: Person) => {
         setStarting(true);
         setPeopleError('');
@@ -574,6 +703,180 @@ export default function DiverText({
             }
         }
     };
+    const selectPhotos = (files: FileList | null) => {
+        if (!files) {
+            return;
+        }
+
+        const selectedFiles = Array.from(files).filter((file) =>
+            file.type.startsWith('image/'),
+        );
+
+        if (pendingPhotos.length + selectedFiles.length > 5) {
+            setError('You can attach up to 5 photos in one message.');
+
+            return;
+        }
+
+        setError('');
+        setPendingPhotos((current) => [
+            ...current,
+            ...selectedFiles.map((file) => ({
+                file,
+                url: URL.createObjectURL(file),
+            })),
+        ]);
+    };
+    const removePhoto = (index: number) => {
+        setPendingPhotos((current) => {
+            const next = [...current];
+            const [removed] = next.splice(index, 1);
+
+            if (removed) {
+                URL.revokeObjectURL(removed.url);
+            }
+
+            return next;
+        });
+    };
+    const selectFiles = (files: FileList | null) => {
+        if (!files) {
+            return;
+        }
+
+        const selectedFiles = Array.from(files);
+        const oversized = selectedFiles.find(
+            (file) => file.size > 25 * 1024 * 1024,
+        );
+
+        if (oversized) {
+            setError(`${oversized.name} is larger than the 25 MB limit.`);
+
+            return;
+        }
+
+        if (pendingFiles.length + selectedFiles.length > 5) {
+            setError('You can attach up to 5 files in one message.');
+
+            return;
+        }
+
+        setError('');
+        setPendingFiles((current) => [
+            ...current,
+            ...selectedFiles.map((file) => ({ file })),
+        ]);
+    };
+    const removeFile = (index: number) => {
+        setPendingFiles((current) =>
+            current.filter((_, fileIndex) => fileIndex !== index),
+        );
+    };
+    const removeAudio = () => {
+        setPendingAudio((current) => {
+            if (current) {
+                URL.revokeObjectURL(current.url);
+            }
+
+            return null;
+        });
+    };
+    const stopRecording = () => {
+        if (mediaRecorder.current?.state === 'recording') {
+            mediaRecorder.current.stop();
+        }
+    };
+    const startRecording = async () => {
+        if (recording) {
+            stopRecording();
+
+            return;
+        }
+
+        if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
+            setError('Voice recording is not supported by this browser.');
+
+            return;
+        }
+
+        try {
+            removeAudio();
+            const stream = await navigator.mediaDevices.getUserMedia({
+                audio: true,
+            });
+            const preferredType = [
+                'audio/webm;codecs=opus',
+                'audio/webm',
+                'audio/ogg;codecs=opus',
+            ].find((type) => MediaRecorder.isTypeSupported(type));
+            const recorder = new MediaRecorder(
+                stream,
+                preferredType ? { mimeType: preferredType } : undefined,
+            );
+            mediaStream.current = stream;
+            mediaRecorder.current = recorder;
+            audioChunks.current = [];
+            recorder.ondataavailable = (event) => {
+                if (event.data.size > 0) {
+                    audioChunks.current.push(event.data);
+                }
+            };
+            recorder.onstop = () => {
+                const type = recorder.mimeType || 'audio/webm';
+                const blob = new Blob(audioChunks.current, { type });
+                const extension = type.includes('ogg') ? 'ogg' : 'webm';
+
+                if (blob.size > 0 && mounted.current) {
+                    const file = new File(
+                        [blob],
+                        `voice-message-${Date.now()}.${extension}`,
+                        { type },
+                    );
+                    setPendingAudio({
+                        file,
+                        url: URL.createObjectURL(file),
+                    });
+                }
+
+                stream.getTracks().forEach((track) => track.stop());
+                mediaStream.current = null;
+                mediaRecorder.current = null;
+                audioChunks.current = [];
+
+                if (recordingTimer.current) {
+                    clearInterval(recordingTimer.current);
+                    recordingTimer.current = null;
+                }
+
+                if (mounted.current) {
+                    setRecording(false);
+                }
+            };
+            recorder.start(500);
+            setError('');
+            setRecording(true);
+            setRecordingSeconds(0);
+            let elapsed = 0;
+            recordingTimer.current = setInterval(() => {
+                elapsed += 1;
+
+                if (mounted.current) {
+                    setRecordingSeconds(elapsed);
+                }
+
+                if (elapsed >= 300) {
+                    stopRecording();
+                }
+            }, 1000);
+        } catch {
+            mediaStream.current?.getTracks().forEach((track) => track.stop());
+            mediaStream.current = null;
+            setRecording(false);
+            setError(
+                'Microphone access was unavailable. Check your browser permission and try again.',
+            );
+        }
+    };
     const send = async () => {
         if (!selected || sending || loading || !selected.can_send) {
             return;
@@ -582,7 +885,12 @@ export default function DiverText({
         const id = selected.id;
         const body = (drafts[id] ?? '').trim();
 
-        if (!body) {
+        if (
+            !body &&
+            pendingPhotos.length === 0 &&
+            !pendingAudio &&
+            pendingFiles.length === 0
+        ) {
             return;
         }
 
@@ -597,10 +905,24 @@ export default function DiverText({
         setError('');
 
         try {
-            await chatRequest<Message>(`/divertext/${id}/messages`, 'POST', {
-                body,
-                request_id: pendingSend.current.id,
-            });
+            const payload = new FormData();
+            payload.append('body', body);
+            payload.append('request_id', pendingSend.current.id);
+            pendingPhotos.forEach(({ file }) =>
+                payload.append('photos[]', file),
+            );
+
+            if (pendingAudio) {
+                payload.append('audio', pendingAudio.file);
+            }
+
+            pendingFiles.forEach(({ file }) => payload.append('files[]', file));
+
+            await chatRequest<Message>(
+                `/divertext/${id}/messages`,
+                'POST',
+                payload,
+            );
 
             if (!mounted.current) {
                 return;
@@ -608,6 +930,7 @@ export default function DiverText({
 
             pendingSend.current = null;
             setDrafts((current) => ({ ...current, [id]: '' }));
+            clearPendingMedia();
 
             if (active.current === id) {
                 atBottom.current = true;
@@ -951,11 +1274,153 @@ export default function DiverText({
                                                                 ? 'You'
                                                                 : message.sender_name}
                                                         </p>
-                                                        <p
+                                                        <div
                                                             className={`divertext-message rounded-2xl px-4 py-3 text-sm leading-6 shadow-sm ${own ? 'rounded-tr-sm bg-red-800 text-white' : 'rounded-tl-sm border border-slate-200 bg-white text-slate-800'}`}
                                                         >
-                                                            {message.body}
-                                                        </p>
+                                                            {message.attachments.some(
+                                                                (attachment) =>
+                                                                    attachment.type ===
+                                                                    'image',
+                                                            ) && (
+                                                                <div className="mb-2 grid max-w-md grid-cols-2 gap-2 first:mt-0">
+                                                                    {message.attachments
+                                                                        .filter(
+                                                                            (
+                                                                                attachment,
+                                                                            ) =>
+                                                                                attachment.type ===
+                                                                                'image',
+                                                                        )
+                                                                        .map(
+                                                                            (
+                                                                                attachment,
+                                                                            ) => (
+                                                                                <button
+                                                                                    key={
+                                                                                        attachment.id
+                                                                                    }
+                                                                                    type="button"
+                                                                                    aria-label={`View ${attachment.name}`}
+                                                                                    onClick={() => {
+                                                                                        setImageViewer(
+                                                                                            attachment,
+                                                                                        );
+                                                                                        setImageZoom(
+                                                                                            1,
+                                                                                        );
+                                                                                    }}
+                                                                                    className="overflow-hidden rounded-xl bg-black/5 text-left"
+                                                                                >
+                                                                                    <img
+                                                                                        src={
+                                                                                            attachment.url
+                                                                                        }
+                                                                                        alt={
+                                                                                            attachment.name
+                                                                                        }
+                                                                                        loading="lazy"
+                                                                                        className="aspect-square size-full object-cover transition hover:scale-[1.02]"
+                                                                                    />
+                                                                                </button>
+                                                                            ),
+                                                                        )}
+                                                                </div>
+                                                            )}
+                                                            {message.attachments
+                                                                .filter(
+                                                                    (
+                                                                        attachment,
+                                                                    ) =>
+                                                                        attachment.type ===
+                                                                        'audio',
+                                                                )
+                                                                .map(
+                                                                    (
+                                                                        attachment,
+                                                                    ) => (
+                                                                        <audio
+                                                                            key={
+                                                                                attachment.id
+                                                                            }
+                                                                            controls
+                                                                            preload="metadata"
+                                                                            src={
+                                                                                attachment.url
+                                                                            }
+                                                                            className="mb-2 h-10 w-full max-w-sm min-w-56"
+                                                                        >
+                                                                            Your
+                                                                            browser
+                                                                            cannot
+                                                                            play
+                                                                            this
+                                                                            voice
+                                                                            message.
+                                                                        </audio>
+                                                                    ),
+                                                                )}
+                                                            {message.attachments
+                                                                .filter(
+                                                                    (
+                                                                        attachment,
+                                                                    ) =>
+                                                                        attachment.type ===
+                                                                        'file',
+                                                                )
+                                                                .map(
+                                                                    (
+                                                                        attachment,
+                                                                    ) => (
+                                                                        <a
+                                                                            key={
+                                                                                attachment.id
+                                                                            }
+                                                                            href={
+                                                                                attachment.url
+                                                                            }
+                                                                            download={
+                                                                                attachment.name
+                                                                            }
+                                                                            className={`mb-2 flex max-w-sm items-center gap-3 rounded-xl border p-3 transition ${own ? 'border-white/25 bg-white/10 text-white hover:bg-white/20' : 'border-slate-200 bg-slate-50 text-slate-800 hover:bg-slate-100'}`}
+                                                                        >
+                                                                            <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-white/80 text-red-800">
+                                                                                <FileText
+                                                                                    size={
+                                                                                        20
+                                                                                    }
+                                                                                />
+                                                                            </span>
+                                                                            <span className="min-w-0 flex-1">
+                                                                                <span className="block truncate font-semibold">
+                                                                                    {
+                                                                                        attachment.name
+                                                                                    }
+                                                                                </span>
+                                                                                <span
+                                                                                    className={`block text-xs ${own ? 'text-white/70' : 'text-slate-500'}`}
+                                                                                >
+                                                                                    {fileSizeLabel(
+                                                                                        attachment.size_bytes,
+                                                                                    )}
+                                                                                </span>
+                                                                            </span>
+                                                                            <Download
+                                                                                size={
+                                                                                    18
+                                                                                }
+                                                                                className="shrink-0"
+                                                                            />
+                                                                        </a>
+                                                                    ),
+                                                                )}
+                                                            {message.body && (
+                                                                <p className="break-words whitespace-pre-wrap">
+                                                                    {
+                                                                        message.body
+                                                                    }
+                                                                </p>
+                                                            )}
+                                                        </div>
                                                         <p
                                                             className={`mt-1 text-[10px] text-slate-400 ${own ? 'text-right' : ''}`}
                                                         >
@@ -983,7 +1448,232 @@ export default function DiverText({
                                         </p>
                                     ) : (
                                         <>
+                                            <input
+                                                ref={photoInput}
+                                                type="file"
+                                                accept="image/jpeg,image/png,image/webp,image/gif"
+                                                multiple
+                                                hidden
+                                                onChange={(event) => {
+                                                    selectPhotos(
+                                                        event.target.files,
+                                                    );
+                                                    event.target.value = '';
+                                                }}
+                                            />
+                                            <input
+                                                ref={fileInput}
+                                                type="file"
+                                                accept=".pdf,.doc,.docx,.xls,.xlsx,.csv,.ppt,.pptx,.txt,.rtf,.zip,.mp3,.wav,.m4a,.ogg,.webm,.mp4,.mov"
+                                                multiple
+                                                hidden
+                                                onChange={(event) => {
+                                                    selectFiles(
+                                                        event.target.files,
+                                                    );
+                                                    event.target.value = '';
+                                                }}
+                                            />
+                                            {pendingPhotos.length > 0 && (
+                                                <div className="mb-3 flex flex-wrap gap-2">
+                                                    {pendingPhotos.map(
+                                                        (photo, index) => (
+                                                            <div
+                                                                key={`${photo.file.name}-${photo.file.lastModified}-${index}`}
+                                                                className="relative overflow-hidden rounded-xl border border-slate-200 bg-slate-50"
+                                                            >
+                                                                <img
+                                                                    src={
+                                                                        photo.url
+                                                                    }
+                                                                    alt="Photo ready to send"
+                                                                    className="size-20 object-cover"
+                                                                />
+                                                                <button
+                                                                    type="button"
+                                                                    aria-label="Remove photo"
+                                                                    onClick={() =>
+                                                                        removePhoto(
+                                                                            index,
+                                                                        )
+                                                                    }
+                                                                    className="absolute top-1 right-1 grid size-7 place-items-center rounded-full bg-black/70 text-white transition hover:bg-red-700"
+                                                                >
+                                                                    <X
+                                                                        size={
+                                                                            14
+                                                                        }
+                                                                    />
+                                                                </button>
+                                                            </div>
+                                                        ),
+                                                    )}
+                                                    <span className="self-end pb-1 text-xs font-medium text-slate-500">
+                                                        {pendingPhotos.length}/5
+                                                        photos
+                                                    </span>
+                                                </div>
+                                            )}
+                                            {pendingAudio && (
+                                                <div className="mb-3 flex items-center gap-2 rounded-xl border border-red-100 bg-red-50 p-2">
+                                                    <audio
+                                                        controls
+                                                        preload="metadata"
+                                                        src={pendingAudio.url}
+                                                        className="h-10 min-w-0 flex-1"
+                                                    />
+                                                    <IconButton
+                                                        type="button"
+                                                        aria-label="Remove voice recording"
+                                                        onClick={removeAudio}
+                                                        size="small"
+                                                    >
+                                                        <Trash2 size={17} />
+                                                    </IconButton>
+                                                </div>
+                                            )}
+                                            {pendingFiles.length > 0 && (
+                                                <div className="mb-3 grid gap-2 sm:grid-cols-2">
+                                                    {pendingFiles.map(
+                                                        ({ file }, index) => (
+                                                            <div
+                                                                key={`${file.name}-${file.lastModified}-${index}`}
+                                                                className="flex min-w-0 items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 p-2"
+                                                            >
+                                                                <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-white text-red-800 shadow-sm">
+                                                                    <FileText
+                                                                        size={
+                                                                            18
+                                                                        }
+                                                                    />
+                                                                </span>
+                                                                <span className="min-w-0 flex-1">
+                                                                    <span className="block truncate text-xs font-semibold text-slate-800">
+                                                                        {
+                                                                            file.name
+                                                                        }
+                                                                    </span>
+                                                                    <span className="block text-[10px] text-slate-500">
+                                                                        {fileSizeLabel(
+                                                                            file.size,
+                                                                        )}
+                                                                    </span>
+                                                                </span>
+                                                                <IconButton
+                                                                    type="button"
+                                                                    aria-label={`Remove ${file.name}`}
+                                                                    onClick={() =>
+                                                                        removeFile(
+                                                                            index,
+                                                                        )
+                                                                    }
+                                                                    size="small"
+                                                                >
+                                                                    <X
+                                                                        size={
+                                                                            16
+                                                                        }
+                                                                    />
+                                                                </IconButton>
+                                                            </div>
+                                                        ),
+                                                    )}
+                                                </div>
+                                            )}
+                                            {recording && (
+                                                <div className="mb-2 flex items-center gap-2 text-sm font-semibold text-red-700">
+                                                    <span className="size-2 animate-pulse rounded-full bg-red-600" />
+                                                    Recording{' '}
+                                                    {Math.floor(
+                                                        recordingSeconds / 60,
+                                                    )}
+                                                    :
+                                                    {String(
+                                                        recordingSeconds % 60,
+                                                    ).padStart(2, '0')}
+                                                </div>
+                                            )}
                                             <div className="flex items-end gap-2">
+                                                <IconButton
+                                                    type="button"
+                                                    aria-label="Attach photos"
+                                                    title="Attach up to 5 photos"
+                                                    disabled={
+                                                        sending ||
+                                                        pendingPhotos.length >=
+                                                            5
+                                                    }
+                                                    onClick={() =>
+                                                        photoInput.current?.click()
+                                                    }
+                                                    sx={{
+                                                        width: 48,
+                                                        height: 48,
+                                                        border: '1px solid',
+                                                        borderColor: 'divider',
+                                                    }}
+                                                >
+                                                    <ImagePlus size={20} />
+                                                </IconButton>
+                                                <IconButton
+                                                    type="button"
+                                                    aria-label={
+                                                        recording
+                                                            ? 'Stop voice recording'
+                                                            : 'Record voice message'
+                                                    }
+                                                    title={
+                                                        recording
+                                                            ? 'Stop recording'
+                                                            : 'Record voice message'
+                                                    }
+                                                    disabled={sending}
+                                                    onClick={() =>
+                                                        void startRecording()
+                                                    }
+                                                    color={
+                                                        recording
+                                                            ? 'error'
+                                                            : 'default'
+                                                    }
+                                                    sx={{
+                                                        width: 48,
+                                                        height: 48,
+                                                        border: '1px solid',
+                                                        borderColor: recording
+                                                            ? 'error.main'
+                                                            : 'divider',
+                                                    }}
+                                                >
+                                                    {recording ? (
+                                                        <Square
+                                                            size={18}
+                                                            fill="currentColor"
+                                                        />
+                                                    ) : (
+                                                        <Mic size={20} />
+                                                    )}
+                                                </IconButton>
+                                                <IconButton
+                                                    type="button"
+                                                    aria-label="Attach files"
+                                                    title="Attach documents, recordings, or other files"
+                                                    disabled={
+                                                        sending ||
+                                                        pendingFiles.length >= 5
+                                                    }
+                                                    onClick={() =>
+                                                        fileInput.current?.click()
+                                                    }
+                                                    sx={{
+                                                        width: 48,
+                                                        height: 48,
+                                                        border: '1px solid',
+                                                        borderColor: 'divider',
+                                                    }}
+                                                >
+                                                    <Paperclip size={20} />
+                                                </IconButton>
                                                 <TextField
                                                     fullWidth
                                                     multiline
@@ -1032,11 +1722,16 @@ export default function DiverText({
                                                     disabled={
                                                         sending ||
                                                         loading ||
-                                                        !(
+                                                        (!(
                                                             drafts[
                                                                 selected.id
                                                             ] ?? ''
-                                                        ).trim()
+                                                        ).trim() &&
+                                                            pendingPhotos.length ===
+                                                                0 &&
+                                                            !pendingAudio &&
+                                                            pendingFiles.length ===
+                                                                0)
                                                     }
                                                     sx={{
                                                         minWidth: 48,
@@ -1047,8 +1742,9 @@ export default function DiverText({
                                                 </Button>
                                             </div>
                                             <p className="mt-2 text-[10px] text-slate-400">
-                                                Enter to send · Shift + Enter
-                                                for a new line ·{' '}
+                                                Enter to send · Up to 5 photos ·
+                                                Up to 5 files Â· Voice recording
+                                                up to 5 minutes ·{' '}
                                                 {
                                                     (drafts[selected.id] ?? '')
                                                         .length
@@ -1077,6 +1773,122 @@ export default function DiverText({
                     </section>
                 </div>
             </main>
+            <Dialog
+                open={Boolean(imageViewer)}
+                onClose={() => setImageViewer(null)}
+                fullWidth
+                maxWidth="xl"
+                slotProps={{
+                    paper: {
+                        sx: {
+                            borderRadius: 3,
+                            height: { xs: '92dvh', sm: '88dvh' },
+                            bgcolor: '#0f1117',
+                            color: 'white',
+                            overflow: 'hidden',
+                        },
+                    },
+                }}
+            >
+                <DialogTitle
+                    sx={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 1,
+                        minHeight: 64,
+                        pr: 2,
+                        borderBottom: '1px solid rgba(255,255,255,.12)',
+                    }}
+                >
+                    <span className="min-w-0 flex-1 truncate text-base font-semibold">
+                        {imageViewer?.name ?? 'Photo'}
+                    </span>
+                    <IconButton
+                        aria-label="Zoom out"
+                        title="Zoom out"
+                        disabled={imageZoom <= 0.5}
+                        onClick={() =>
+                            setImageZoom((zoom) => Math.max(0.5, zoom - 0.25))
+                        }
+                        sx={{ color: 'white' }}
+                    >
+                        <ZoomOut size={20} />
+                    </IconButton>
+                    <button
+                        type="button"
+                        className="min-w-14 rounded-lg border border-white/20 px-2 py-1 text-xs font-semibold text-white hover:bg-white/10"
+                        onClick={() => setImageZoom(1)}
+                        title="Reset zoom"
+                    >
+                        {Math.round(imageZoom * 100)}%
+                    </button>
+                    <IconButton
+                        aria-label="Zoom in"
+                        title="Zoom in"
+                        disabled={imageZoom >= 3}
+                        onClick={() =>
+                            setImageZoom((zoom) => Math.min(3, zoom + 0.25))
+                        }
+                        sx={{ color: 'white' }}
+                    >
+                        <ZoomIn size={20} />
+                    </IconButton>
+                    {imageViewer && (
+                        <a
+                            href={imageViewer.url}
+                            download={imageViewer.name}
+                            aria-label="Download photo"
+                            title="Download photo"
+                            className="grid size-10 place-items-center rounded-full text-white transition hover:bg-white/10"
+                        >
+                            <Download size={20} />
+                        </a>
+                    )}
+                    <IconButton
+                        aria-label="Close photo viewer"
+                        title="Close"
+                        onClick={() => setImageViewer(null)}
+                        sx={{ color: 'white' }}
+                    >
+                        <X size={22} />
+                    </IconButton>
+                </DialogTitle>
+                <DialogContent
+                    onWheel={(event) => {
+                        if (!event.ctrlKey) {
+                            return;
+                        }
+
+                        event.preventDefault();
+                        setImageZoom((zoom) =>
+                            Math.min(
+                                3,
+                                Math.max(
+                                    0.5,
+                                    zoom + (event.deltaY < 0 ? 0.25 : -0.25),
+                                ),
+                            ),
+                        );
+                    }}
+                    sx={{
+                        display: 'grid',
+                        placeItems: 'center',
+                        overflow: 'auto',
+                        p: { xs: 1, sm: 2 },
+                        bgcolor: '#090b10',
+                    }}
+                >
+                    {imageViewer && (
+                        <img
+                            src={imageViewer.url}
+                            alt={imageViewer.name}
+                            className="max-h-full max-w-full object-contain transition-transform duration-150"
+                            style={{ transform: `scale(${imageZoom})` }}
+                            draggable={false}
+                        />
+                    )}
+                </DialogContent>
+            </Dialog>
             <Dialog
                 open={newOpen}
                 onClose={() => {

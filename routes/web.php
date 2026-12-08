@@ -222,6 +222,8 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::post('accounting/expense-categories', [AccountingExpenseController::class, 'category']);
     Route::patch('accounting/expense-categories/{category}', [AccountingExpenseController::class, 'category'])->whereNumber('category');
     Route::post('accounting/payroll', [AccountingController::class, 'payroll']);
+    Route::post('accounting/payroll/batch', [AccountingController::class, 'batchPayroll']);
+    Route::put('accounting/payroll-settings/{employee}', [AccountingController::class, 'payrollSetting']);
     Route::get('accounting/payroll-attendance', [AccountingController::class, 'payrollAttendance']);
     Route::get('accounting/allowances/{plan}/{trainee}', [AccountingController::class, 'preview']);
     Route::post('accounting/allowances/{plan}/{trainee}', [AccountingController::class, 'allowance']);
@@ -283,6 +285,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::patch('divertext/{conversation}/members', [DiverTextController::class, 'updateMembers'])->middleware('throttle:20,1');
     Route::get('divertext/{conversation}/messages', [DiverTextController::class, 'messages']);
     Route::post('divertext/{conversation}/messages', [DiverTextController::class, 'send'])->middleware('throttle:60,1');
+    Route::get('divertext/{conversation}/attachments/{attachment}', [DiverTextController::class, 'attachment'])->name('divertext.attachments.show')->middleware('throttle:120,1');
     Route::patch('divertext/{conversation}/read', [DiverTextController::class, 'read']);
     Route::get('notification-feed', [NotificationFeedController::class, 'index'])->name('notification-feed');
     Route::patch('notification-feed/read', [NotificationFeedController::class, 'readAll']);

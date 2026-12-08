@@ -96,6 +96,7 @@ export default function Trainees({
                 <Employees
                     onboardingOnly
                     createTrainee
+                    canCreateEmployees
                     canManageEmployees
                     trainingCampaigns={trainingCampaigns}
                     nextTraineeId={nextTraineeId}

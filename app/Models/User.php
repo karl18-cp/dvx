@@ -83,6 +83,11 @@ class User extends Authenticatable implements PasskeyUser
         return $this->hasOne(EmployeeGovernmentDetail::class);
     }
 
+    public function payrollSetting(): HasOne
+    {
+        return $this->hasOne(EmployeePayrollSetting::class);
+    }
+
     /**
      * @return HasOne<FaceCredential, $this>
      */
