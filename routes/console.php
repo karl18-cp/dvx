@@ -45,6 +45,7 @@ Artisan::command('workplace:email-retry', function (WorkplaceEmailService $servi
 })->purpose('Retry failed employee email deliveries without resending successful mail');
 
 Schedule::command('workplace:email-notifications')->everyMinute()->withoutOverlapping();
+Schedule::command('payslips:send-uploads')->everyMinute()->withoutOverlapping(10);
 Schedule::command('workplace:email-chat')->everyFifteenMinutes()->withoutOverlapping();
 Schedule::command('workplace:email-rankings')->weeklyOn(1, '09:00')->timezone('Asia/Manila')->withoutOverlapping();
 

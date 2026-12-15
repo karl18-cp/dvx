@@ -48,6 +48,11 @@ class DiverTextService
             ->whereRaw('chat_messages.id > COALESCE((SELECT last_read_message_id FROM chat_reads WHERE chat_reads.conversation_id = chat_messages.conversation_id AND chat_reads.user_id = ?), 0)', [$user->id]);
     }
 
+    public function canManageGroupMembers(ChatConversation $room, User $user): bool
+    {
+        return $room->type === 'group' && in_array($user->role, ['admin', 'team_leader'], true);
+    }
+
     public function rooms(User $user)
     {
         foreach ($this->teams($user)->get(['id']) as $team) {
@@ -83,6 +88,6 @@ class DiverTextService
             }
         }
 
-        return ['id' => $room->id, 'type' => $room->type, 'name' => $name, 'subtitle' => $subtitle, 'avatar' => $room->type === 'direct' ? ($peer?->avatar ?? '') : '', 'can_send' => $room->type !== 'direct' || $peer?->status === 'active', 'can_manage_members' => $group && $room->created_by === $user->id, 'unread_count' => (int) ($room->unread_count ?? 0), 'latest_message' => $room->latestMessage ? ['body' => mb_substr($latestBody, 0, 100), 'sender_name' => $room->latestMessage->sender_name, 'created_at' => $room->latestMessage->created_at] : null];
+        return ['id' => $room->id, 'type' => $room->type, 'name' => $name, 'subtitle' => $subtitle, 'avatar' => $room->type === 'direct' ? ($peer?->avatar ?? '') : '', 'can_send' => $room->type !== 'direct' || $peer?->status === 'active', 'can_manage_members' => $this->canManageGroupMembers($room, $user), 'unread_count' => (int) ($room->unread_count ?? 0), 'latest_message' => $room->latestMessage ? ['body' => mb_substr($latestBody, 0, 100), 'sender_name' => $room->latestMessage->sender_name, 'created_at' => $room->latestMessage->created_at] : null];
     }
 }

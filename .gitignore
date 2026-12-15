@@ -40,3 +40,8 @@ yarn-error.log
 /storage/framework/views/**
 !/storage/framework/**/.gitignore
 /storage/framework/testing/
+
+# Temporary deployment staging and frontend builds
+/weiss-stage-*/
+/storage/framework/*-live-build*
+/storage/framework/payslip-uploads-build*

@@ -486,6 +486,22 @@ export function AppSidebar() {
                             }
                         />
                     )}
+                    {['admin', 'accounting'].includes(auth.user.role) &&
+                        can('payroll.manage') && (
+                            <SidebarItem
+                                item={{
+                                    label: 'Payslip Uploads',
+                                    icon: ReceiptText,
+                                    href: '/accounting/payslip-uploads',
+                                }}
+                                currentUrl={
+                                    (
+                                        page.props.navigation?.currentPath ??
+                                        page.url
+                                    ).split('?')[0]
+                                }
+                            />
+                        )}
                     <SidebarItem
                         item={{
                             label: 'Performance',

@@ -16,6 +16,52 @@ use Illuminate\Validation\ValidationException;
 
 class AccountingDocumentController extends Controller
 {
+    private const PAYEE_TYPES = ['contractor', 'salesman', 'manager', 'company', 'agent'];
+
+    public function vendorLookup(Request $request, AccountingService $service)
+    {
+        $service->authorizeFinance($request->user());
+        $data = $request->validate([
+            'company' => ['nullable', 'string', 'max:200'],
+            'job_number' => ['nullable', 'string', 'max:100'],
+            'type' => ['nullable', Rule::in(self::PAYEE_TYPES)],
+            'search' => ['nullable', 'string', 'max:200'],
+        ]);
+        $records = AccountingDocument::where('direction', 'payable')->whereNull('voided_at')->whereNotNull('vendor_details');
+        $job = null;
+        if (! empty($data['job_number']) && ! empty($data['company'])) {
+            $matches = (clone $records)->where('vendor_details->company', $data['company'])
+                ->where('vendor_details->job_number', $data['job_number'])
+                ->get(['vendor_details'])->map(fn ($row) => [
+                    'customer_name' => $row->vendor_details['customer_name'] ?? '',
+                    'project_address' => $row->vendor_details['project_address'] ?? '',
+                    'salesman' => $row->vendor_details['salesman'] ?? '',
+                ])->unique()->values();
+            $job = $matches->count() === 1 ? $matches->first() : null;
+        }
+
+        $payees = [];
+        if (! empty($data['type'])) {
+            $search = $data['search'] ?? '';
+            $saved = (clone $records)->where('vendor_details->payee_type', $data['type'])
+                ->where('party_name', 'like', '%'.$search.'%')->distinct()->orderBy('party_name')->limit(20)->pluck('party_name');
+            if ($data['type'] === 'salesman') {
+                $saved = $saved->merge($records->where('vendor_details->salesman', 'like', '%'.$search.'%')
+                    ->select('vendor_details->salesman as salesman')->distinct()->orderBy('salesman')->limit(20)->get()->pluck('salesman')->filter());
+            }
+            $roles = match ($data['type']) {
+                'manager' => ['manager'],
+                'agent' => ['agent'],
+                default => [],
+            };
+            $employees = User::where('status', 'active')->whereIn('role', $roles)->where('name', 'like', '%'.$search.'%')
+                ->orderBy('name')->limit(20)->pluck('name');
+            $payees = $saved->merge($employees)->unique()->take(20)->values();
+        }
+
+        return response()->json(['job' => $job, 'payees' => $payees])->header('Cache-Control', 'private, no-store');
+    }
+
     private function query()
     {
         $payments = DB::table('accounting_document_payments')->selectRaw('document_id, SUM(amount_cents) as paid')->groupBy('document_id');
@@ -76,7 +122,18 @@ class AccountingDocumentController extends Controller
             'description' => ['required', 'string', 'max:250'], 'issue_date' => ['required', 'date_format:Y-m-d'], 'due_date' => ['required', 'date_format:Y-m-d', 'after_or_equal:issue_date'],
             'amount' => ['required', 'string', 'regex:/^\d{1,7}(\.\d{1,2})?$/'], 'notes' => ['nullable', 'string', 'max:3000'],
             'attachment' => ['nullable', 'file', 'mimes:pdf,jpg,jpeg,png,webp', 'max:5120'],
+            'vendor_details' => ['exclude_unless:record_type,payable', 'nullable', 'array:company,customer_name,project_address,job_number,payee_type,pay_for,salesman'],
+            'vendor_details.company' => ['required_with:vendor_details', 'nullable', 'string', 'max:200'],
+            'vendor_details.customer_name' => ['nullable', 'string', 'max:200'],
+            'vendor_details.project_address' => ['nullable', 'string', 'max:500'],
+            'vendor_details.job_number' => ['nullable', 'string', 'max:100'],
+            'vendor_details.payee_type' => ['required_with:vendor_details', 'nullable', Rule::in(self::PAYEE_TYPES)],
+            'vendor_details.pay_for' => ['required_with:vendor_details', 'nullable', Rule::in(['material', 'commission', 'permit', 'office_expenses'])],
+            'vendor_details.salesman' => ['nullable', 'string', 'max:200'],
         ]);
+        if ($data['record_type'] !== 'payable' || $data['direction'] !== 'payable') {
+            unset($data['vendor_details']);
+        }
         $amount = $service->money($data['amount']);
         if ($amount <= 0) {
             throw ValidationException::withMessages(['amount' => 'Enter an amount greater than zero.']);

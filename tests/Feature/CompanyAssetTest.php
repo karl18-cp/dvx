@@ -133,6 +133,23 @@ class CompanyAssetTest extends TestCase
             ->assertSessionHasErrors('category');
     }
 
+    public function test_cameras_can_be_registered_and_filtered_in_inventory(): void
+    {
+        $admin = User::factory()->create(['role' => 'admin', 'status' => 'active']);
+        $this->asset($admin);
+
+        $this->actingAs($admin)->post('/assets', $this->assetPayload([
+            'category' => 'camera', 'asset_tag' => 'DVX-CAM-001', 'name' => 'Reception Camera', 'serial_number' => 'CAM-001',
+        ]))->assertRedirect()->assertSessionHasNoErrors();
+
+        $this->get('/assets?scope=inventory&category=camera')->assertOk()->assertInertia(fn (Assert $page) => $page
+            ->has('assets.data', 1)
+            ->where('assets.data.0.category', 'camera')
+            ->where('assets.data.0.asset_tag', 'DVX-CAM-001')
+            ->where('formSuggestions.camera.names.0', 'Reception Camera')
+        );
+    }
+
     public function test_asset_updates_use_version_checks_and_assignment_status_is_workflow_controlled(): void
     {
         $admin = User::factory()->create(['role' => 'admin', 'status' => 'active']);
@@ -142,6 +159,32 @@ class CompanyAssetTest extends TestCase
         $this->actingAs($admin)->patch("/assets/{$asset->id}", $payload)->assertRedirect();
         $this->assertDatabaseHas('company_assets', ['id' => $asset->id, 'status' => 'maintenance', 'version' => 2]);
         $this->actingAs($admin)->patch("/assets/{$asset->id}", $payload)->assertSessionHasErrors('version');
+    }
+
+    public function test_asset_deletion_requires_management_access_and_preserves_assignment_history(): void
+    {
+        $admin = User::factory()->create(['role' => 'admin', 'status' => 'active']);
+        $employee = User::factory()->create(['role' => 'agent', 'status' => 'active']);
+        $asset = $this->asset($admin);
+        $url = "/assets/{$asset->id}";
+
+        $this->actingAs($employee)->delete($url, ['version' => 1])->assertForbidden();
+        $this->actingAs($admin)->delete($url, ['version' => 2])->assertSessionHasErrors('version');
+        $this->delete($url, ['version' => 1])->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertModelMissing($asset);
+        $this->assertDatabaseHas('activity_logs', ['action' => 'Company asset deleted', 'target_id' => $asset->id]);
+
+        $replacement = $this->asset($admin);
+        $assignment = $replacement->assignments()->create([
+            'employee_id' => $employee->id,
+            'assigned_at' => now()->subDay(),
+            'returned_at' => now(),
+            'condition_at_assignment' => 'good',
+        ]);
+
+        $this->delete("/assets/{$replacement->id}", ['version' => 1])->assertSessionHasErrors('asset');
+        $this->assertModelExists($replacement);
+        $this->assertModelExists($assignment);
     }
 
     private function asset(User $creator, array $overrides = []): CompanyAsset

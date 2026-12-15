@@ -36,7 +36,7 @@ class DiverTextController extends Controller
     private function authorizeGroupManager(User $user, ChatConversation $conversation): void
     {
         $this->authorizeRoom($user, $conversation);
-        abort_unless($conversation->type === 'group' && $conversation->created_by === $user->id, 403);
+        abort_unless($this->chat->canManageGroupMembers($conversation, $user), 403);
     }
 
     public function index(Request $request)
@@ -151,18 +151,18 @@ class DiverTextController extends Controller
         $requested = collect($data['member_ids'])->map(fn ($id) => (int) $id)->reject(fn ($id) => $id === $user->id)->unique()->values();
         abort_if($requested->isEmpty(), 422, 'Keep at least one other member in the group.');
 
-        $current = $conversation->members()->pluck('users.id');
-        $additions = $requested->diff($current);
-        if ($additions->isNotEmpty()) {
-            $allowed = $this->chat->people($user)->whereIn('users.id', $additions)->pluck('users.id');
-            abort_unless($allowed->count() === $additions->count(), 403);
-        }
-
         DB::transaction(function () use ($conversation, $requested, $user) {
             $locked = ChatConversation::whereKey($conversation->id)->lockForUpdate()->firstOrFail();
-            abort_unless($locked->type === 'group' && $locked->created_by === $user->id, 403);
-            $locked->members()->sync($requested->push($user->id)->unique()->all());
-            DB::table('chat_reads')->where('conversation_id', $locked->id)->whereNotIn('user_id', $requested)->where('user_id', '!=', $user->id)->delete();
+            $this->authorizeGroupManager($user, $locked);
+            $additions = $requested->diff($locked->members()->pluck('users.id'));
+            if ($additions->isNotEmpty()) {
+                $allowed = $this->chat->people($user)->whereIn('users.id', $additions)->count();
+                abort_unless($allowed === $additions->count(), 403);
+            }
+
+            $memberIds = $requested->push($user->id)->all();
+            $locked->members()->sync($memberIds);
+            DB::table('chat_reads')->where('conversation_id', $locked->id)->whereNotIn('user_id', $memberIds)->delete();
         });
 
         $conversation->refresh()->loadCount('members');

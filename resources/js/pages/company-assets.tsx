@@ -2,6 +2,7 @@ import { Head, router, useForm } from '@inertiajs/react';
 import {
     AlertTriangle,
     Archive,
+    Camera,
     CheckCircle2,
     ClipboardCheck,
     Headphones,
@@ -101,6 +102,7 @@ const categories: Record<string, string> = {
     monitor: 'Monitor',
     system_unit: 'System Unit',
     headset: 'Headset',
+    camera: 'Camera',
     id_card: 'Company ID',
     access_card: 'Access Card',
     phone: 'Phone',
@@ -140,6 +142,10 @@ function AssetCategoryIcon({
 
     if (category === 'headset') {
         return <Headphones size={size} />;
+    }
+
+    if (category === 'camera') {
+        return <Camera size={size} />;
     }
 
     if (category === 'phone') {
@@ -194,8 +200,8 @@ export default function CompanyAssets({
                                 Company Asset Tracking
                             </h1>
                             <p className="mt-2 max-w-2xl text-slate-600">
-                                Track monitors, system units, headsets, IDs,
-                                access cards, phones, and other equipment
+                                Track monitors, system units, headsets, cameras,
+                                IDs, access cards, phones, and other equipment
                                 through every assignment and return.
                             </p>
                         </div>
@@ -821,6 +827,10 @@ function AssetDetail({
     onClose: () => void;
 }) {
     const [edit, setEdit] = useState(false);
+    const [confirmDelete, setConfirmDelete] = useState(false);
+    const deletion = useForm<{ version: number; asset?: string }>({
+        version: asset.version,
+    });
     const assign = useForm({
         employee_id: '',
         expected_return_at: '',
@@ -831,6 +841,45 @@ function AssetDetail({
         next_status: 'available',
         return_notes: '',
     });
+
+    if (confirmDelete) {
+        return (
+            <Modal
+                title={`Delete ${asset.asset_tag}?`}
+                subtitle={asset.name}
+                onClose={() => !deletion.processing && setConfirmDelete(false)}
+            >
+                <form
+                    onSubmit={(event) => {
+                        event.preventDefault();
+                        deletion.delete(`/assets/${asset.id}`, {
+                            preserveScroll: true,
+                            onSuccess: onClose,
+                        });
+                    }}
+                >
+                    <div className="space-y-3 px-6 py-5 text-sm text-slate-700">
+                        <p>
+                            This permanently removes the asset from inventory.
+                        </p>
+                        {(deletion.errors.asset || deletion.errors.version) && (
+                            <p role="alert" className="text-red-700">
+                                {deletion.errors.asset ||
+                                    deletion.errors.version}
+                            </p>
+                        )}
+                    </div>
+                    <Footer
+                        onClose={() =>
+                            !deletion.processing && setConfirmDelete(false)
+                        }
+                        processing={deletion.processing}
+                        label="Delete asset"
+                    />
+                </form>
+            </Modal>
+        );
+    }
 
     if (edit) {
         return (
@@ -1213,6 +1262,23 @@ function AssetDetail({
                             >
                                 Edit asset details
                             </button>
+                            {asset.assignments.length === 0 ? (
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        deletion.clearErrors();
+                                        setConfirmDelete(true);
+                                    }}
+                                    className="mt-2 w-full rounded-xl border border-red-200 px-5 py-3 font-bold text-red-700 hover:bg-red-50"
+                                >
+                                    Delete asset
+                                </button>
+                            ) : (
+                                <p className="mt-3 text-sm text-slate-500">
+                                    Retire this asset to preserve its assignment
+                                    history.
+                                </p>
+                            )}
                         </>
                     )}
                 </aside>

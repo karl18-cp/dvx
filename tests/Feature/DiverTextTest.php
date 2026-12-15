@@ -331,7 +331,7 @@ class DiverTextTest extends TestCase
         $this->actingAs($replacement)->getJson("/divertext/$room/messages")->assertOk();
     }
 
-    public function test_only_creator_can_manage_group_and_team_leader_can_add_company_coworkers(): void
+    public function test_group_management_requires_membership_and_a_manager_role(): void
     {
         $campaign = Campaign::create(['name' => 'Managed campaign', 'abbreviation' => 'MGR']);
         $team = Team::create(['name' => 'Managed team', 'campaign_id' => $campaign->id]);
@@ -350,5 +350,31 @@ class DiverTextTest extends TestCase
         $this->patchJson("/divertext/$room/members", ['member_ids' => []])->assertUnprocessable();
         $this->patchJson("/divertext/$room/members", ['member_ids' => [$first->id]])->assertOk();
         $this->assertEqualsCanonicalizing([$leader->id, $first->id], ChatConversation::findOrFail($room)->members()->pluck('users.id')->all());
+    }
+
+    public function test_admins_and_team_leaders_can_manage_groups_created_by_another_member(): void
+    {
+        $creator = $this->person('admin');
+        $admin = $this->person('admin');
+        $leader = $this->person('team_leader');
+        $outsider = $this->person('admin');
+        $employee = $this->person();
+        $room = $this->actingAs($creator)->postJson('/divertext/groups', [
+            'name' => 'Shared group',
+            'member_ids' => [$admin->id, $leader->id],
+        ])->assertCreated()->json('id');
+
+        $this->actingAs($outsider)->getJson("/divertext/$room/members")->assertForbidden();
+        $this->patchJson("/divertext/$room/members", ['member_ids' => [$creator->id]])->assertForbidden();
+
+        $this->actingAs($admin)->getJson("/divertext/$room/members")->assertOk();
+        $this->patchJson("/divertext/$room/members", ['member_ids' => [$creator->id, $leader->id, $employee->id]])
+            ->assertOk()->assertJsonPath('can_manage_members', true);
+
+        $this->actingAs($leader)->getJson("/divertext/$room/members")->assertOk()->assertJsonCount(4, 'members');
+        $this->patchJson("/divertext/$room/members", ['member_ids' => [$creator->id, $admin->id]])
+            ->assertOk()->assertJsonPath('can_manage_members', true);
+        $this->actingAs($employee)->getJson("/divertext/$room/messages")->assertForbidden();
+        $this->assertEqualsCanonicalizing([$creator->id, $admin->id, $leader->id], ChatConversation::findOrFail($room)->members()->pluck('users.id')->all());
     }
 }

@@ -1,6 +1,7 @@
 import { useForm } from '@inertiajs/react';
 import {
     Alert,
+    Autocomplete,
     Button,
     Chip,
     Dialog,
@@ -16,6 +17,29 @@ import { useEffect, useState } from 'react';
 import { money } from '@/components/training-allowance-details';
 
 type View = 'invoices' | 'receivable' | 'payable';
+const payeeTypes = {
+    contractor: 'Contractor',
+    salesman: 'Salesman',
+    manager: 'Manager',
+    company: 'Companies',
+    agent: 'Agent',
+};
+const payForOptions = {
+    material: 'Material',
+    commission: 'Commission',
+    permit: 'Permit',
+    office_expenses: 'Office expenses',
+};
+const vendorDefaults = {
+    company: '',
+    customer_name: '',
+    project_address: '',
+    job_number: '',
+    payee_type: '',
+    pay_for: '',
+    salesman: '',
+};
+type VendorDetails = typeof vendorDefaults;
 type RecordRow = {
     id: number;
     direction: 'receivable' | 'payable';
@@ -32,6 +56,7 @@ type RecordRow = {
     notes: string | null;
     attachment_name: string | null;
     void_reason: string | null;
+    vendor_details?: Partial<VendorDetails> | null;
 };
 type Detail = RecordRow & {
     payments: {
@@ -93,7 +118,129 @@ export default function AccountingDocuments({ view }: { view: View }) {
         amount: '',
         notes: '',
         attachment: null as File | null,
+        vendor_details: view === 'payable' ? vendorDefaults : null,
     });
+    const vendor = record.data.vendor_details;
+    const [payees, setPayees] = useState<string[]>([]);
+    const [salesmen, setSalesmen] = useState<string[]>([]);
+    const [lookupNotice, setLookupNotice] = useState('');
+    const company = vendor?.company ?? '';
+    const jobNumber = vendor?.job_number ?? '';
+    const payeeType = vendor?.payee_type ?? '';
+    const payeeName = record.data.party_name;
+    const salesman = vendor?.salesman ?? '';
+    const setVendor = (key: keyof VendorDetails, value: string) =>
+        record.setData((current) => ({
+            ...current,
+            vendor_details: {
+                ...(current.vendor_details ?? vendorDefaults),
+                [key]: value,
+            },
+            party_name: key === 'payee_type' ? '' : current.party_name,
+        }));
+
+    useEffect(() => {
+        if (!open || view !== 'payable') {
+            return;
+        }
+
+        const controller = new AbortController();
+        const timer = setTimeout(() => {
+            const lookup = async (params: Record<string, string>) => {
+                const response = await fetch(
+                    `/accounting/documents/vendor-lookup?${new URLSearchParams(params)}`,
+                    {
+                        headers: { Accept: 'application/json' },
+                        signal: controller.signal,
+                    },
+                );
+
+                if (!response.ok) {
+                    throw new Error(
+                        'Suggestions are unavailable. You can still enter details manually.',
+                    );
+                }
+
+                return response.json();
+            };
+            void Promise.all([
+                payeeType
+                    ? lookup({ type: payeeType, search: payeeName })
+                    : { payees: [] },
+                lookup({ type: 'salesman', search: salesman }),
+            ])
+                .then(([payee, sales]) => {
+                    if (!controller.signal.aborted) {
+                        setPayees(payee.payees);
+                        setSalesmen(sales.payees);
+                    }
+                })
+                .catch(() => {
+                    if (!controller.signal.aborted) {
+                        setPayees([]);
+                        setSalesmen([]);
+                    }
+                });
+        }, 250);
+
+        return () => {
+            controller.abort();
+            clearTimeout(timer);
+        };
+    }, [open, payeeName, payeeType, salesman, view]);
+
+    const fillJob = async () => {
+        if (!jobNumber.trim() || !company.trim()) {
+            return;
+        }
+
+        try {
+            const params = new URLSearchParams({
+                company: company.trim(),
+                job_number: jobNumber.trim(),
+            });
+            const response = await fetch(
+                `/accounting/documents/vendor-lookup?${params}`,
+                { headers: { Accept: 'application/json' } },
+            );
+            if (!response.ok) {
+                throw new Error();
+            }
+            const { job } = await response.json();
+            if (!job) {
+                setLookupNotice(
+                    'No unique saved job found for this company. Enter the details manually.',
+                );
+
+                return;
+            }
+            record.setData((current) => {
+                const details = current.vendor_details;
+                if (
+                    !details ||
+                    details.company !== company ||
+                    details.job_number !== jobNumber
+                ) {
+                    return current;
+                }
+
+                return {
+                    ...current,
+                    vendor_details: {
+                        ...details,
+                        customer_name:
+                            details.customer_name || job.customer_name,
+                        project_address:
+                            details.project_address || job.project_address,
+                        salesman: details.salesman || job.salesman,
+                    },
+                };
+            });
+            setLookupNotice('');
+        } catch {
+            setLookupNotice('Saved job details could not be loaded.');
+        }
+    };
     const payment = useForm({
         request_key: '',
         amount: '',
@@ -115,8 +262,8 @@ export default function AccountingDocuments({ view }: { view: View }) {
                 const data = await response.json();
 
                 if (!response.ok) {
-throw new Error(data.message || 'Unable to load records.');
-}
+                    throw new Error(data.message || 'Unable to load records.');
+                }
 
                 return data as Result;
             })
@@ -128,13 +275,13 @@ throw new Error(data.message || 'Unable to load records.');
             })
             .catch((error: Error) => {
                 if (!controller.signal.aborted) {
-setError(error.message);
-}
+                    setError(error.message);
+                }
             })
             .finally(() => {
                 if (!controller.signal.aborted) {
-setLoading(false);
-}
+                    setLoading(false);
+                }
             });
 
         return () => controller.abort();
@@ -158,8 +305,8 @@ setLoading(false);
             });
 
             if (!response.ok) {
-throw new Error('Unable to load record.');
-}
+                throw new Error('Unable to load record.');
+            }
 
             setDetail(await response.json());
         } catch (error) {
@@ -218,6 +365,9 @@ throw new Error('Unable to load record.');
                         record.reset();
                         record.clearErrors();
                         record.setData('request_key', crypto.randomUUID());
+                        setLookupNotice('');
+                        setPayees([]);
+                        setSalesmen([]);
                         setOpen(true);
                     }}
                 >
@@ -431,12 +581,154 @@ throw new Error('Unable to load record.');
                 maxWidth="sm"
                 onClose={() => !busy && setOpen(false)}
             >
-                {title(`Add ${label(view).toLowerCase()}`, () =>
-                    setOpen(false),
+                {title(
+                    view === 'payable'
+                        ? 'New Payable'
+                        : `Add ${label(view).toLowerCase()}`,
+                    () => setOpen(false),
                 )}
                 <DialogContent dividers>
                     <div className="grid gap-5 pt-2">
                         {errors(record.errors)}
+                        {vendor && (
+                            <>
+                                <TextField
+                                    required
+                                    label="Company"
+                                    value={vendor.company}
+                                    onChange={(event) => {
+                                        setLookupNotice('');
+                                        setVendor(
+                                            'company',
+                                            event.target.value,
+                                        );
+                                    }}
+                                />
+                                <section className="grid gap-4 rounded-xl border border-slate-200 p-4">
+                                    <h3 className="font-semibold">
+                                        Vendor Payment
+                                    </h3>
+                                    <TextField
+                                        label="Job number (optional)"
+                                        value={vendor.job_number}
+                                        onBlur={() => void fillJob()}
+                                        onChange={(event) => {
+                                            setLookupNotice('');
+                                            setVendor(
+                                                'job_number',
+                                                event.target.value,
+                                            );
+                                        }}
+                                        helperText={
+                                            lookupNotice ||
+                                            'Enter a saved job number to fill customer, address, and salesman details.'
+                                        }
+                                    />
+                                    <TextField
+                                        label="Customer name"
+                                        value={vendor.customer_name}
+                                        onChange={(event) =>
+                                            setVendor(
+                                                'customer_name',
+                                                event.target.value,
+                                            )
+                                        }
+                                    />
+                                    <TextField
+                                        label="Project address"
+                                        value={vendor.project_address}
+                                        onChange={(event) =>
+                                            setVendor(
+                                                'project_address',
+                                                event.target.value,
+                                            )
+                                        }
+                                    />
+                                    <TextField
+                                        required
+                                        select
+                                        label="Pay To category"
+                                        value={vendor.payee_type}
+                                        onChange={(event) => {
+                                            setPayees([]);
+                                            setVendor(
+                                                'payee_type',
+                                                event.target.value,
+                                            );
+                                        }}
+                                    >
+                                        {Object.entries(payeeTypes).map(
+                                            ([value, name]) => (
+                                                <MenuItem
+                                                    key={value}
+                                                    value={value}
+                                                >
+                                                    {name}
+                                                </MenuItem>
+                                            ),
+                                        )}
+                                    </TextField>
+                                    <Autocomplete
+                                        freeSolo
+                                        filterOptions={(options) => options}
+                                        options={payees}
+                                        inputValue={payeeName}
+                                        onInputChange={(_, value) =>
+                                            record.setData('party_name', value)
+                                        }
+                                        renderInput={(params) => (
+                                            <TextField
+                                                {...params}
+                                                required
+                                                label="Pay To"
+                                                placeholder="Search or enter a payee"
+                                            />
+                                        )}
+                                    />
+                                    <TextField
+                                        required
+                                        select
+                                        label="Pay For"
+                                        value={vendor.pay_for}
+                                        onChange={(event) =>
+                                            setVendor(
+                                                'pay_for',
+                                                event.target.value,
+                                            )
+                                        }
+                                    >
+                                        {Object.entries(payForOptions).map(
+                                            ([value, name]) => (
+                                                <MenuItem
+                                                    key={value}
+                                                    value={value}
+                                                >
+                                                    {name}
+                                                </MenuItem>
+                                            ),
+                                        )}
+                                    </TextField>
+                                    <Autocomplete
+                                        freeSolo
+                                        filterOptions={(options) => options}
+                                        options={salesmen}
+                                        inputValue={vendor.salesman}
+                                        onInputChange={(_, value) =>
+                                            setVendor('salesman', value)
+                                        }
+                                        renderInput={(params) => (
+                                            <TextField
+                                                {...params}
+                                                label="Salesman (optional)"
+                                            />
+                                        )}
+                                    />
+                                </section>
+                                <h3 className="font-semibold">
+                                    Transaction Details
+                                </h3>
+                            </>
+                        )}
                         {view === 'invoices' && (
                             <TextField
                                 select
@@ -466,18 +758,20 @@ throw new Error('Unable to load record.');
                                 record.setData('invoice_number', e.target.value)
                             }
                         />
-                        <TextField
-                            label={
-                                record.data.direction === 'receivable'
-                                    ? 'Client / payor name'
-                                    : 'Supplier / payee name'
-                            }
-                            required
-                            value={record.data.party_name}
-                            onChange={(e) =>
-                                record.setData('party_name', e.target.value)
-                            }
-                        />
+                        {!vendor && (
+                            <TextField
+                                label={
+                                    record.data.direction === 'receivable'
+                                        ? 'Client / payor name'
+                                        : 'Supplier / payee name'
+                                }
+                                required
+                                value={record.data.party_name}
+                                onChange={(e) =>
+                                    record.setData('party_name', e.target.value)
+                                }
+                            />
+                        )}
                         <TextField
                             type="email"
                             label="Contact email (optional)"
@@ -602,6 +896,43 @@ throw new Error('Unable to load record.');
                                 )}
                             </div>
                             <p className="break-words">{detail.description}</p>
+                            {detail.vendor_details && (
+                                <dl className="grid gap-3 rounded-xl bg-slate-50 p-4 text-sm sm:grid-cols-2">
+                                    {Object.entries({
+                                        Company: detail.vendor_details.company,
+                                        Customer:
+                                            detail.vendor_details.customer_name,
+                                        'Project address':
+                                            detail.vendor_details
+                                                .project_address,
+                                        'Job number':
+                                            detail.vendor_details.job_number,
+                                        'Pay To category':
+                                            payeeTypes[
+                                                detail.vendor_details
+                                                    .payee_type as keyof typeof payeeTypes
+                                            ],
+                                        'Pay For':
+                                            payForOptions[
+                                                detail.vendor_details
+                                                    .pay_for as keyof typeof payForOptions
+                                            ],
+                                        Salesman:
+                                            detail.vendor_details.salesman,
+                                    })
+                                        .filter(([, value]) => value)
+                                        .map(([name, value]) => (
+                                            <div key={name}>
+                                                <dt className="text-slate-500">
+                                                    {name}
+                                                </dt>
+                                                <dd className="font-semibold break-words">
+                                                    {value}
+                                                </dd>
+                                            </div>
+                                        ))}
+                                </dl>
+                            )}
                             <div className="grid gap-3 sm:grid-cols-3">
                                 {[
                                     ['Amount', detail.amount_cents],

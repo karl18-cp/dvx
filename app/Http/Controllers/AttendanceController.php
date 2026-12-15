@@ -6,8 +6,11 @@ use App\Models\AttendanceRecord;
 use App\Models\User;
 use App\Services\AttendanceScheduleService;
 use App\Services\AuditLogService;
+use App\Services\PayrollAttendanceService;
 use App\Services\TeamLeaderWorkspaceService;
 use App\Services\RolePermissionService;
+use Carbon\CarbonImmutable;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -22,6 +25,10 @@ class AttendanceController extends Controller
     {
         $actor = $request->user()->fresh();
         abort_unless(app(RolePermissionService::class)->can($actor, 'attendance.view'), 403);
+        if ($request->query('view') === 'table') {
+            return $this->cutoffTable($request, $actor, $schedules);
+        }
+
         $teamLeader = $actor->role === 'team_leader';
         $canEditAttendance = app(RolePermissionService::class)->can($actor, 'attendance.edit');
         $ownRecords = $teamLeader && $request->input('scope') === 'mine';
@@ -81,6 +88,102 @@ class AttendanceController extends Controller
             'attendanceDate' => $date,
             'employees' => $employees,
         ]);
+    }
+
+    private function cutoffTable(Request $request, User $actor, AttendanceScheduleService $schedules): Response
+    {
+        $data = $request->validate([
+            'month' => ['nullable', 'date_format:Y-m'],
+            'cutoff' => ['nullable', Rule::in(['mid_month', 'month_end'])],
+        ]);
+        $today = CarbonImmutable::now(config('attendance.timezone'));
+        $cutoff = $data['cutoff'] ?? ($today->day > 10 && $today->day <= 25 ? 'mid_month' : 'month_end');
+        $month = $data['month'] ?? ($today->day <= 10 ? $today->subMonthNoOverflow() : $today)->format('Y-m');
+        $period = app(PayrollAttendanceService::class)->period(['pay_month' => $month, 'payout' => $cutoff]);
+        $start = $period['period_start'];
+        $end = $period['period_end'];
+        $dates = [];
+        for ($day = CarbonImmutable::parse($start); $day->toDateString() <= $end; $day = $day->addDay()) {
+            $dates[] = $day->toDateString();
+        }
+
+        $employees = User::query()->whereNotNull('username')
+            ->when($actor->role === 'team_leader', function ($query) use ($actor) {
+                $ids = app(TeamLeaderWorkspaceService::class)->members($actor)->pluck('users.id')->push($actor->id);
+                $query->whereIn('id', $ids);
+            })
+            ->with([
+                'campaignSchedule.days',
+                'attendanceRecords' => fn ($query) => $query->whereBetween('attendance_date', [$start, $end]),
+                'overtimeRequests' => fn ($query) => $query->where('status', 'approved')->whereBetween('request_date', [$start, $end]),
+                'undertimeRequests' => fn ($query) => $query->where('status', 'approved')->whereBetween('request_date', [$start, $end]),
+                'leaveRequests' => fn ($query) => $query->where('status', 'approved')->whereDate('start_date', '<=', $end)->whereDate('end_date', '>=', $start),
+            ])
+            ->orderBy('name')->orderBy('id')->get()->map(function (User $employee) use ($dates, $schedules): array {
+                $records = $employee->attendanceRecords->keyBy(fn (AttendanceRecord $record) => $record->attendance_date->toDateString());
+                $total = 0;
+                $cells = [];
+                foreach ($dates as $date) {
+                    $stored = $records->get($date);
+                    $status = $stored?->status;
+                    $record = $schedules->calculate($employee, $date, $stored);
+                    $status = $record->status === 'not_recorded' && in_array($status, ['absent', 'ncns', 'suspended', 'floating', 'rest_day'], true)
+                        ? $status : $record->status;
+                    $total += $record->worked_minutes ?? 0;
+                    $cells[] = [
+                        'minutes' => $record->worked_minutes,
+                        'status' => $status,
+                        'paidLeave' => $record->leave_minutes > 0,
+                        'overtime' => ($record->manual_hours['overtime_minutes'] ?? 0) > 0 || ($record->worked_minutes > 0 && $record->approval_snapshot['overtime'] !== null),
+                        'undertime' => $record->approval_snapshot['undertime'] !== null,
+                    ];
+                }
+
+                return ['id' => $employee->id, 'name' => $employee->name, 'employeeId' => $employee->username, 'cells' => $cells, 'totalMinutes' => $total];
+            });
+
+        return Inertia::render('attendance-table', compact('employees', 'month', 'cutoff', 'dates'));
+    }
+
+    public function history(Request $request, User $employee, AttendanceScheduleService $schedules): JsonResponse
+    {
+        $actor = $request->user()->fresh();
+        abort_unless(app(RolePermissionService::class)->can($actor, 'attendance.view'), 403);
+        abort_if($actor->role === 'team_leader' && $actor->id !== $employee->id
+            && ! app(TeamLeaderWorkspaceService::class)->members($actor)->whereKey($employee->id)->exists(), 403);
+
+        $data = $request->validate([
+            'from' => ['required', 'date_format:Y-m-d'],
+            'to' => ['required', 'date_format:Y-m-d', 'after_or_equal:from'],
+        ]);
+        $start = CarbonImmutable::parse($data['from']);
+        $end = CarbonImmutable::parse($data['to']);
+        if ($start->diffInDays($end) > 92) {
+            throw ValidationException::withMessages(['to' => 'Choose a range of 93 days or fewer.']);
+        }
+
+        $employee->load(['campaignSchedule.days', 'overtimeRequests', 'undertimeRequests', 'leaveRequests']);
+        $records = AttendanceRecord::where('user_id', $employee->id)
+            ->whereBetween('attendance_date', [$data['from'], $data['to']])
+            ->get()->keyBy(fn (AttendanceRecord $record) => $record->attendance_date->toDateString());
+        $days = [];
+        for ($day = $end; $day->gte($start); $day = $day->subDay()) {
+            $date = $day->toDateString();
+            $record = $schedules->calculate($employee, $date, $records->get($date));
+            if (! $record->exists && $record->status !== 'on_leave') {
+                continue;
+            }
+            $days[] = [
+                'date' => $date,
+                'status' => $record->status ?? 'not_recorded',
+                'timeIn' => $record->time_in?->toISOString(),
+                'timeOut' => $record->time_out?->toISOString(),
+                'totalMinutes' => $record->total_minutes,
+                'manualReason' => $record->manual_hours['reason'] ?? null,
+            ];
+        }
+
+        return response()->json(['days' => $days])->header('Cache-Control', 'private, no-store');
     }
 
     public function overrideTime(Request $request, User $employee, AttendanceScheduleService $schedules): RedirectResponse

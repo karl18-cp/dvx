@@ -12,6 +12,6 @@ class AccountingDocument extends Model
 
     protected function casts(): array
     {
-        return ['amount_cents' => 'integer', 'paid_cents' => 'integer', 'issue_date' => 'date:Y-m-d', 'due_date' => 'date:Y-m-d', 'voided_at' => 'datetime'];
+        return ['vendor_details' => 'array', 'amount_cents' => 'integer', 'paid_cents' => 'integer', 'issue_date' => 'date:Y-m-d', 'due_date' => 'date:Y-m-d', 'voided_at' => 'datetime'];
     }
 }

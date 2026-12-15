@@ -33,6 +33,28 @@ class AccountingDocumentTest extends TestCase
         return [...['request_key' => (string) Str::uuid(), 'amount' => '400.10', 'payment_date' => '2026-02-01', 'method' => 'bank_transfer', 'reference' => 'REF-001'], ...$extra];
     }
 
+    public function test_vendor_payment_details_are_saved_and_suggested_by_company_and_job(): void
+    {
+        $this->login();
+        $details = ['company' => 'North Company', 'customer_name' => 'Job Customer', 'project_address' => '100 Main Street', 'job_number' => '0012', 'payee_type' => 'contractor', 'pay_for' => 'material', 'salesman' => 'Sales Person'];
+        $this->post('/accounting/documents', $this->record([
+            'record_type' => 'payable', 'direction' => 'payable', 'party_name' => 'Vendor One', 'vendor_details' => $details,
+        ]))->assertSessionHasNoErrors();
+
+        $id = AccountingDocument::sole()->id;
+        $this->getJson('/accounting/documents/'.$id)->assertOk()->assertJsonPath('vendor_details', $details);
+        $this->getJson('/accounting/documents/vendor-lookup?company=North%20Company&job_number=0012')
+            ->assertOk()->assertJsonPath('job.customer_name', 'Job Customer');
+        $this->getJson('/accounting/documents/vendor-lookup?company=South%20Company&job_number=0012')
+            ->assertOk()->assertJsonPath('job', null);
+        $this->getJson('/accounting/documents/vendor-lookup?type=contractor&search=Vendor')
+            ->assertOk()->assertJsonPath('payees.0', 'Vendor One');
+        $this->getJson('/accounting/documents/vendor-lookup?type=salesman&search=Sales')
+            ->assertOk()->assertJsonPath('payees.0', 'Sales Person');
+        $this->login('agent');
+        $this->getJson('/accounting/documents/vendor-lookup?type=contractor')->assertForbidden();
+    }
+
     public function test_invoices_link_to_the_correct_ledger_and_totals_are_exact(): void
     {
         $this->login();

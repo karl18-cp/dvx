@@ -23,13 +23,20 @@ class PayrollCalculationService
         }
         $labels = ['basic_hours' => 'Basic pay', 'allowance_hours' => 'Variable allowance', 'night_hours' => 'Night differential',
             'overtime_hours' => 'Overtime', 'rest_hours' => 'RD / SNWH premium', 'holiday_hours' => 'Regular holiday'];
+        $useRegularRate = ($data['regular_pay_basis'] ?? null) === 'full_hourly_rate';
+        if ($useRegularRate) {
+            // Keep basic pay separate for 13th-month calculations.
+            $rates['allowance_hours'] = ($regular - $basic) * 100;
+        }
         $lines = [];
         foreach ($rates as $key => $rate) {
             $minutes = $attendance['minutes'][$key];
             $lines[] = ['label' => $labels[$key], 'rate' => number_format($rate / 10000, 4, '.', ''), 'hours' => $attendance['hours'][$key], 'minutes' => $minutes,
                 'amount_cents' => intdiv($rate * $minutes + 3000, 6000)];
         }
-        $lines[] = ['label' => 'Fixed allowances', 'rate' => null, 'hours' => null, 'amount_cents' => $money->money($data['fixed_allowances'])];
+        if (! $useRegularRate || $money->money($data['fixed_allowances']) > 0) {
+            $lines[] = ['label' => 'Fixed allowances', 'rate' => null, 'hours' => null, 'amount_cents' => $money->money($data['fixed_allowances'])];
+        }
         $deductions = [];
         foreach (['sss' => 'SSS', 'philhealth' => 'PhilHealth', 'pagibig' => 'Pag-IBIG', 'withholding_tax' => 'BIR withholding tax', 'other_deductions' => 'Other deductions'] as $key => $label) {
             $amount = $money->money($data[$key] ?? '0');
@@ -44,7 +51,7 @@ class PayrollCalculationService
 
         return ['period_start' => $attendance['period_start'], 'period_end' => $attendance['period_end'], 'pay_date' => $attendance['pay_date'],
             'pay_month' => $data['pay_month'], 'payout' => $data['payout'], 'version' => 2, 'attendance' => $attendance,
-            'inputs' => array_intersect_key($data, array_flip(['pay_month', 'payout', 'regular_rate', 'basic_rate', 'fixed_allowances', 'sss', 'philhealth', 'pagibig', 'withholding_tax', 'other_deductions', 'notes', 'regular_holidays', 'special_holidays'])),
+            'inputs' => array_intersect_key($data, array_flip(['pay_month', 'payout', 'regular_rate', 'basic_rate', 'fixed_allowances', 'sss', 'philhealth', 'pagibig', 'withholding_tax', 'other_deductions', 'notes', 'regular_holidays', 'special_holidays', 'regular_pay_basis'])),
             'regular_rate' => $data['regular_rate'], 'basic_rate' => $data['basic_rate'],
             'earnings' => $lines, 'deductions' => $deductions,
             'gross_cents' => array_sum(array_column($lines, 'amount_cents')),

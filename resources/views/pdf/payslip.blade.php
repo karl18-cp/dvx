@@ -38,10 +38,22 @@
     .footer .right { float: right; }
     .authorized { margin-top: 34px; text-align: right; }
     .authorized span { display: inline-block; min-width: 235px; border-top: 1px solid #555; padding-top: 6px; text-align: center; font-weight: 700; }
+    .workbook { min-height: 0; padding-top: 25px; }
+    .workbook .logo { width: 126px; }
+    .workbook .company-row { margin-top: 8px; }
+    .workbook h1 { margin: 12px 0 10px; }
+    .workbook .employee-card { width: auto; margin-bottom: 8px; padding: 10px 12px; }
+    .workbook .section-title { padding: 5px 10px; }
+    .workbook .breakdown td, .workbook .breakdown th { padding: 5px 7px; }
+    .workbook .total-row { margin-bottom: 7px; }
+    .workbook .total-row td { padding: 6px 10px; }
+    .workbook .summary { margin-top: 9px; }
+    .workbook .authorized { margin-top: 15px; }
+    .workbook .footer { position: static; margin-top: 12px; }
 </style>
 </head>
 <body>
-<div class="page">
+<div class="page{{ $workbookLayout ? ' workbook' : '' }}">
     <div class="top-accent"></div>
     @if($logoDataUri)<img class="logo" src="{{ $logoDataUri }}" alt="Divertex">@endif
     <div class="company-row"><span class="company">{{ $companyName }}</span><span class="website">www.divertexcorp.com</span></div>

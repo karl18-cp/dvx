@@ -21,11 +21,13 @@ import {
     Utensils,
     RefreshCw,
     Search,
+    X,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { DateTimeField } from '@/components/date-time-field';
 import EmployeeAvatar from '@/components/employee-avatar';
 import ManualAttendanceHours from '@/components/manual-attendance-hours';
+import PageLink from '@/components/page-link';
 import type { ManualHours } from '@/components/manual-attendance-hours';
 
 type AttendanceEmployee = {
@@ -154,6 +156,211 @@ const statusPresentation: Record<string, { label: string; classes: string }> = {
     },
 };
 
+type HistoryDay = {
+    date: string;
+    status: string;
+    timeIn: string | null;
+    timeOut: string | null;
+    totalMinutes: number | null;
+    manualReason: string | null;
+};
+
+const formatHours = (minutes: number) =>
+    `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+
+function EmployeeHistory({
+    employee,
+    date,
+    onClose,
+}: {
+    employee: AttendanceEmployee;
+    date: string;
+    onClose: () => void;
+}) {
+    const firstDay = new Date(`${date}T00:00:00Z`);
+    firstDay.setUTCDate(firstDay.getUTCDate() - 15);
+    const [from, setFrom] = useState(firstDay.toISOString().slice(0, 10));
+    const [to, setTo] = useState(date);
+    const [result, setResult] = useState<{
+        range: string;
+        days?: HistoryDay[];
+        error?: string;
+    } | null>(null);
+    const range = `${from}/${to}`;
+
+    useEffect(() => {
+        if (!from || !to || from > to) {
+            return;
+        }
+
+        const controller = new AbortController();
+        const params = new URLSearchParams({ from, to });
+        void fetch(`/attendance/${employee.id}/history?${params}`, {
+            headers: { Accept: 'application/json' },
+            signal: controller.signal,
+        })
+            .then(async (response) => {
+                const data = await response.json();
+                if (!response.ok) {
+                    throw new Error(
+                        data.message || 'Unable to load attendance history.',
+                    );
+                }
+                if (!controller.signal.aborted) {
+                    setResult({ range, days: data.days });
+                }
+            })
+            .catch((error: unknown) => {
+                if (!controller.signal.aborted) {
+                    setResult({
+                        range,
+                        error:
+                            error instanceof Error
+                                ? error.message
+                                : 'Unable to load attendance history.',
+                    });
+                }
+            });
+
+        return () => controller.abort();
+    }, [employee.id, from, range, to]);
+
+    const days = result?.range === range ? result.days : undefined;
+    const error = result?.range === range ? result.error : undefined;
+
+    return (
+        <Dialog
+            open
+            onClose={onClose}
+            fullWidth
+            maxWidth="md"
+            aria-labelledby="employee-attendance-history"
+        >
+            <DialogTitle
+                id="employee-attendance-history"
+                className="flex items-center justify-between gap-3"
+            >
+                <span>Attendance history · {employee.name}</span>
+                <IconButton
+                    aria-label="Close attendance history"
+                    onClick={onClose}
+                >
+                    <X />
+                </IconButton>
+            </DialogTitle>
+            <DialogContent dividers>
+                <div className="mb-5 flex flex-wrap gap-4">
+                    <label className="flex flex-col gap-1 text-sm font-semibold">
+                        From
+                        <input
+                            type="date"
+                            value={from}
+                            onChange={(event) => setFrom(event.target.value)}
+                            className="rounded-lg border border-slate-300 px-3 py-2"
+                        />
+                    </label>
+                    <label className="flex flex-col gap-1 text-sm font-semibold">
+                        To
+                        <input
+                            type="date"
+                            value={to}
+                            onChange={(event) => setTo(event.target.value)}
+                            className="rounded-lg border border-slate-300 px-3 py-2"
+                        />
+                    </label>
+                </div>
+                {!from || !to || from > to ? (
+                    <p role="alert">Select a valid start and end date.</p>
+                ) : error ? (
+                    <p role="alert" className="text-red-700">
+                        {error}
+                    </p>
+                ) : !days ? (
+                    <p role="status">Loading attendance history…</p>
+                ) : days.length === 0 ? (
+                    <p>No records in this date range.</p>
+                ) : (
+                    <>
+                        <p className="mb-3 text-sm font-semibold text-slate-700">
+                            Credited total:{' '}
+                            {formatHours(
+                                days.reduce(
+                                    (total, day) =>
+                                        total + (day.totalMinutes ?? 0),
+                                    0,
+                                ),
+                            )}
+                        </p>
+                        <div className="overflow-x-auto rounded-xl border border-slate-200">
+                            <table className="w-full min-w-[560px] text-left text-sm">
+                                <thead className="bg-slate-50">
+                                    <tr>
+                                        {[
+                                            'Date',
+                                            'Status',
+                                            'Time in',
+                                            'Time out',
+                                            'Credited hours',
+                                            'Manual entry',
+                                        ].map((label) => (
+                                            <th
+                                                key={label}
+                                                scope="col"
+                                                className="px-3 py-3"
+                                            >
+                                                {label}
+                                            </th>
+                                        ))}
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {days.map((day) => (
+                                        <tr
+                                            key={day.date}
+                                            className="border-t border-slate-200"
+                                        >
+                                            <th
+                                                scope="row"
+                                                className="px-3 py-3 whitespace-nowrap"
+                                            >
+                                                {day.date}
+                                            </th>
+                                            <td className="px-3 py-3">
+                                                {statusPresentation[day.status]
+                                                    ?.label ?? day.status}
+                                            </td>
+                                            <td className="px-3 py-3 whitespace-nowrap">
+                                                {day.timeIn
+                                                    ? formatTime(day.timeIn)
+                                                    : '—'}
+                                            </td>
+                                            <td className="px-3 py-3 whitespace-nowrap">
+                                                {day.timeOut
+                                                    ? formatTime(day.timeOut)
+                                                    : '—'}
+                                            </td>
+                                            <td className="px-3 py-3 font-semibold whitespace-nowrap">
+                                                {day.totalMinutes === null
+                                                    ? '—'
+                                                    : formatHours(
+                                                          day.totalMinutes,
+                                                      )}
+                                            </td>
+                                            <td className="px-3 py-3">
+                                                {day.manualReason ?? '—'}
+                                            </td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
+                    </>
+                )}
+            </DialogContent>
+        </Dialog>
+    );
+}
+
 export default function Attendance({
     canOverride,
     isTeamLeader,
@@ -162,6 +369,8 @@ export default function Attendance({
     employees,
 }: AttendanceProps) {
     const [search, setSearch] = useState('');
+    const [historyEmployee, setHistoryEmployee] =
+        useState<AttendanceEmployee | null>(null);
     const [hoursEmployee, setHoursEmployee] =
         useState<AttendanceEmployee | null>(null);
     const [role, setRole] = useState('all');
@@ -243,6 +452,23 @@ export default function Attendance({
             <Head title="Attendance" />
             <main className="min-h-full bg-[#f7f7fa] p-4 sm:p-6 lg:p-8">
                 <div className="mx-auto max-w-[1600px] space-y-6">
+                    <nav
+                        aria-label="Attendance views"
+                        className="flex flex-wrap gap-2 text-sm font-semibold"
+                    >
+                        <span
+                            aria-current="page"
+                            className="rounded-lg bg-[#305e4e] px-4 py-2 text-white"
+                        >
+                            Daily Attendance
+                        </span>
+                        <PageLink
+                            href="/attendance?view=table"
+                            className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-slate-800 hover:bg-slate-50"
+                        >
+                            Attendance Table
+                        </PageLink>
+                    </nav>
                     <header className="flex flex-col justify-between gap-5 lg:flex-row lg:items-end">
                         <div>
                             <p className="mb-2 text-xs font-bold tracking-[0.2em] text-[#b72822] uppercase">
@@ -432,9 +658,6 @@ export default function Attendance({
                                         <th className="px-4 py-4">
                                             Total Hours
                                         </th>
-                                        <th className="px-5 py-4 text-center">
-                                            History
-                                        </th>
                                     </tr>
                                 </thead>
                                 <tbody className="divide-y divide-[#eff0f3]">
@@ -459,9 +682,26 @@ export default function Attendance({
                                                             }
                                                             fallbackClassName={`bg-gradient-to-br ${['from-emerald-500 to-amber-400', 'from-sky-500 to-indigo-500', 'from-fuchsia-500 to-rose-400', 'from-orange-500 to-red-500'][index % 4]} text-sm text-white`}
                                                         />
-                                                        <span className="max-w-44 font-semibold text-[#252735]">
-                                                            {employee.name}
-                                                        </span>
+                                                        <div>
+                                                            <p className="max-w-44 font-semibold text-[#252735]">
+                                                                {employee.name}
+                                                            </p>
+                                                            <button
+                                                                type="button"
+                                                                aria-label={`Attendance history for ${employee.name}`}
+                                                                onClick={() =>
+                                                                    setHistoryEmployee(
+                                                                        employee,
+                                                                    )
+                                                                }
+                                                                className="mt-1 inline-flex items-center gap-1.5 text-xs font-semibold whitespace-nowrap text-red-800 hover:underline"
+                                                            >
+                                                                <History
+                                                                    size={14}
+                                                                />{' '}
+                                                                View history
+                                                            </button>
+                                                        </div>
                                                     </div>
                                                 </td>
                                                 <td className="px-4 py-4 font-mono text-xs font-bold text-[#c12a26]">
@@ -669,22 +909,13 @@ export default function Attendance({
                                                         </div>
                                                     )}
                                                 </td>
-                                                <td className="px-5 py-4 text-center">
-                                                    <button
-                                                        type="button"
-                                                        aria-label={`Attendance history for ${employee.name}`}
-                                                        className="inline-grid size-9 place-items-center rounded-full border border-[#2979ff] text-[#2979ff] transition hover:bg-blue-50"
-                                                    >
-                                                        <History size={17} />
-                                                    </button>
-                                                </td>
                                             </tr>
                                         );
                                     })}
                                     {visible.length === 0 && (
                                         <tr>
                                             <td
-                                                colSpan={11}
+                                                colSpan={10}
                                                 className="px-6 py-14 text-center text-sm text-[#888b9b]"
                                             >
                                                 No attendance records match the
@@ -754,6 +985,13 @@ export default function Attendance({
                 </div>
             </main>
 
+            {historyEmployee && (
+                <EmployeeHistory
+                    employee={historyEmployee}
+                    date={attendanceDate}
+                    onClose={() => setHistoryEmployee(null)}
+                />
+            )}
             <Dialog
                 open={timeOverride !== null}
                 onClose={() => !overrideProcessing && setTimeOverride(null)}

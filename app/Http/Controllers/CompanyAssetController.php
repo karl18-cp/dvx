@@ -19,7 +19,7 @@ use Inertia\Response;
 
 class CompanyAssetController extends Controller
 {
-    private const CATEGORIES = ['monitor', 'system_unit', 'headset', 'id_card', 'access_card', 'phone', 'peripheral', 'other'];
+    private const CATEGORIES = ['monitor', 'system_unit', 'headset', 'camera', 'id_card', 'access_card', 'phone', 'peripheral', 'other'];
 
     private const CONDITIONS = ['new', 'good', 'fair', 'damaged', 'unusable'];
 
@@ -98,6 +98,27 @@ class CompanyAssetController extends Controller
         });
 
         return back()->with('success', 'Asset updated.');
+    }
+
+    public function destroy(Request $request, CompanyAsset $asset, RolePermissionService $permissions, AuditLogService $audit): RedirectResponse
+    {
+        $actor = $this->manager($request, $permissions);
+        $version = $request->validate(['version' => ['required', 'integer', 'min:1']])['version'];
+
+        DB::transaction(function () use ($actor, $asset, $audit, $version) {
+            $locked = CompanyAsset::query()->lockForUpdate()->findOrFail($asset->id);
+            if ($locked->version !== $version) {
+                throw ValidationException::withMessages(['version' => 'This asset changed elsewhere. Reopen it before deleting.']);
+            }
+            if ($locked->assignments()->exists()) {
+                throw ValidationException::withMessages(['asset' => 'This asset has assignment history. Retire it to preserve its records.']);
+            }
+
+            $audit->record($actor, 'assets', 'Company asset deleted', $locked, metadata: $locked->only(['asset_tag', 'category', 'name', 'serial_number', 'condition', 'status']));
+            $locked->delete();
+        });
+
+        return back()->with('success', 'Asset '.$asset->asset_tag.' was deleted.');
     }
 
     public function assign(Request $request, CompanyAsset $asset, RolePermissionService $permissions, AuditLogService $audit, AssessmentNotificationService $notifications): RedirectResponse

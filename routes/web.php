@@ -1,6 +1,8 @@
 <?php
 
 use App\Http\Controllers\AccountingController;
+use App\Http\Controllers\PayslipUploadsController;
+use App\Http\Controllers\PayslipWorkbookController;
 use App\Http\Controllers\AccountingDashboardController;
 use App\Http\Controllers\AccountingDocumentController;
 use App\Http\Controllers\AccountingExpenseController;
@@ -115,6 +117,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::get('assets', [CompanyAssetController::class, 'index'])->name('assets.index');
     Route::post('assets', [CompanyAssetController::class, 'store'])->name('assets.store');
     Route::patch('assets/{asset}', [CompanyAssetController::class, 'update'])->name('assets.update');
+    Route::delete('assets/{asset}', [CompanyAssetController::class, 'destroy'])->name('assets.destroy');
     Route::post('assets/{asset}/assign', [CompanyAssetController::class, 'assign'])->name('assets.assign');
     Route::post('assets/{asset}/return', [CompanyAssetController::class, 'returnAsset'])->name('assets.return');
     Route::get('sensitive-data-access', SensitiveDataAccessReportController::class)->name('sensitive-data-access.index');
@@ -190,6 +193,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
     }
     Route::get('accounting/documents', [AccountingDocumentController::class, 'index']);
     Route::post('accounting/documents', [AccountingDocumentController::class, 'store']);
+    Route::get('accounting/documents/vendor-lookup', [AccountingDocumentController::class, 'vendorLookup']);
     Route::get('accounting/documents/{document}', [AccountingDocumentController::class, 'show']);
     Route::post('accounting/documents/{document}/payments', [AccountingDocumentController::class, 'payment']);
     Route::patch('accounting/documents/{document}/void', [AccountingDocumentController::class, 'void']);
@@ -231,6 +235,14 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::get('accounting/trainee-tracker/{plan}/{trainee}', [TraineeCompensationTrackerController::class, 'show']);
     Route::get('accounting/entries/{entry}', [AccountingController::class, 'show']);
     Route::post('accounting/entries/{entry}/email-payslip', [AccountingController::class, 'emailPayslip'])->middleware('throttle:5,1');
+    Route::get('accounting/payslip-uploads', [PayslipUploadsController::class, 'index']);
+    Route::post('accounting/payslip-uploads/workbook', [PayslipWorkbookController::class, 'upload']);
+    Route::post('accounting/payslip-uploads/worksheet', [PayslipWorkbookController::class, 'worksheet']);
+    Route::post('accounting/payslip-uploads/generate', [PayslipWorkbookController::class, 'generate'])->middleware('throttle:3,1');
+    Route::get('accounting/payslip-uploads/{employee}/preview', [PayslipWorkbookController::class, 'preview']);
+    Route::post('accounting/payslip-uploads/{employee}/approve', [PayslipWorkbookController::class, 'approve']);
+    Route::post('accounting/payslip-uploads/send', [PayslipUploadsController::class, 'send'])->middleware('throttle:5,1');
+    Route::post('accounting/payslip-uploads/{employee}', [PayslipUploadsController::class, 'store'])->whereNumber('employee');
     Route::post('accounting/entries/{entry}/corrections', [AccountingController::class, 'correction']);
     Route::patch('accounting/entries/{entry}', [AccountingController::class, 'update']);
     Route::get('management/applicant-exams', [ApplicantExamController::class, 'index']);
@@ -305,6 +317,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::post('my-forms/{form}/responses', [EmployeeFormController::class, 'submit'])->name('forms.submit');
     Route::get('dashboard', DashboardController::class)->name('dashboard');
     Route::get('attendance', [AttendanceController::class, 'index'])->name('attendance');
+    Route::get('attendance/{employee}/history', [AttendanceController::class, 'history'])->name('attendance.history');
     Route::get('task-tracker', [TaskTrackerController::class, 'index'])->name('task-tracker');
     Route::get('eod-reports', [EodReportController::class, 'index'])->name('eod-reports');
     Route::post('eod-reports', [EodReportController::class, 'store'])->name('eod-reports.store');

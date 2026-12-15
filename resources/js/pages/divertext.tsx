@@ -77,7 +77,7 @@ type Person = {
     avatar: string;
 };
 type MessagePage = { room: Room; messages: Message[]; has_more: boolean };
-type MemberPage = { creator_id: number; members: Person[] };
+type MemberPage = { members: Person[] };
 const initials = (name: string) =>
     name
         .split(' ')
@@ -635,6 +635,8 @@ export default function DiverText({
         const room = selected;
         setManageOpen(true);
         setManageLoading(true);
+        setExistingMembers([]);
+        setManageMembers([]);
         setPeopleSearch('');
         setPeople([]);
         setPeopleError('');
@@ -651,7 +653,7 @@ export default function DiverText({
             setExistingMembers(data.members);
             setManageMembers(
                 data.members
-                    .filter((member) => member.id !== data.creator_id)
+                    .filter((member) => member.id !== auth.user.id)
                     .map((member) => member.id),
             );
         } catch (reason) {
@@ -667,7 +669,11 @@ export default function DiverText({
         }
     };
     const saveMembers = async () => {
-        if (!selected || manageMembers.length < 1) {
+        if (
+            !selected ||
+            existingMembers.length === 0 ||
+            manageMembers.length < 1
+        ) {
             return;
         }
 
@@ -2128,8 +2134,9 @@ export default function DiverText({
                 </IconButton>
                 <DialogContent dividers>
                     <div className="rounded-xl border border-red-100 bg-red-50 p-3 text-sm text-slate-700">
-                        You remain the group manager and cannot remove yourself.
-                        Members you remove immediately lose access to this chat.
+                        Check coworkers to add them or uncheck members to remove
+                        them. Removed members immediately lose access to this
+                        chat when you save.
                     </div>
                     <TextField
                         fullWidth
@@ -2234,6 +2241,7 @@ export default function DiverText({
                         disabled={
                             manageSaving ||
                             manageLoading ||
+                            existingMembers.length === 0 ||
                             manageMembers.length < 1
                         }
                         onClick={() => void saveMembers()}
