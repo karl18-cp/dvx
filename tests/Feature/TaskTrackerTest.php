@@ -69,7 +69,10 @@ class TaskTrackerTest extends TestCase
         }
         $inactive = $this->user('admin');
         $inactive->update(['status' => 'inactive']);
-        $this->actingAs($inactive)->get('/task-tracker')->assertForbidden();
+        $this->actingAs($inactive)->get('/task-tracker')->assertRedirect('/login');
+        $this->assertGuest();
+        $this->actingAs($inactive)->getJson('/task-tracker')->assertForbidden();
+        $this->assertGuest();
     }
 
     public function test_team_leaders_only_see_their_assignments_and_cannot_change_others(): void

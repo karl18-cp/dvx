@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\RolePermission;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -23,9 +24,17 @@ class QaAdminPortalTest extends TestCase
     public function test_qa_admin_cannot_access_other_portals_or_mutate_unrelated_records(): void
     {
         $this->actingAs(User::factory()->create(['role' => 'qa_admin', 'status' => 'active']));
-        foreach (['employees', 'teams', 'trainees', 'campaigns', 'attendance', 'ranking', 'task-tracker', 'eod-reports', 'divertext', 'my-team', 'leave-requests', 'forms', 'sanctions', 'announcements', 'management/applicants'] as $path) {
+        foreach (['employees', 'teams', 'campaigns', 'attendance', 'ranking', 'task-tracker', 'eod-reports', 'divertext', 'my-team', 'leave-requests', 'forms', 'sanctions', 'announcements', 'management/applicants'] as $path) {
             $this->assertSame(403, $this->get('/'.$path)->status(), $path);
         }
+
+        // Trainee management is a configurable QA permission, enabled by default.
+        $this->get('/trainees')->assertOk()->assertInertia(fn ($page) => $page->component('trainees'));
+        RolePermission::create([
+            'role' => 'qa_admin', 'permission' => 'trainees.manage', 'allowed' => false,
+            'updated_by' => User::factory()->create(['role' => 'admin', 'status' => 'active'])->id,
+        ]);
+        $this->get('/trainees')->assertForbidden();
         $this->assertContains($this->put('/management/applicants/1', [])->status(), [403, 404]);
         $this->assertContains($this->post('/management/applicants/1/email', [])->status(), [403, 404]);
         $this->post('/employees', [])->assertForbidden();

@@ -218,7 +218,7 @@ class WorkplaceEmailTest extends TestCase
         $other = $this->person();
         $room = ChatConversation::create(['conversation_key' => 'direct:test', 'type' => 'direct', 'first_user_id' => $agent->id, 'second_user_id' => $peer->id]);
         $message = ChatMessage::create(['request_id' => Str::uuid(), 'conversation_id' => $room->id, 'sender_id' => $peer->id, 'sender_name' => $peer->name, 'body' => 'Sensitive message text']);
-        $message->forceFill(['created_at' => now()->subMinutes(10)])->save();
+        $this->travel(10)->minutes();
         $service = app(WorkplaceEmailService::class);
         $service->collectChat();
         $service->collectChat();
@@ -315,7 +315,7 @@ class WorkplaceEmailTest extends TestCase
         $peer = $this->person();
         $room = ChatConversation::create(['conversation_key' => 'direct:test', 'type' => 'direct', 'first_user_id' => $agent->id, 'second_user_id' => $peer->id]);
         $message = ChatMessage::create(['request_id' => Str::uuid(), 'conversation_id' => $room->id, 'sender_id' => $peer->id, 'sender_name' => $peer->name, 'body' => 'Unread']);
-        $message->forceFill(['created_at' => now()->subMinutes(10)])->save();
+        $this->travel(10)->minutes();
         app(WorkplaceEmailService::class)->collectChat();
         DB::table('chat_reads')->insert(['conversation_id' => $room->id, 'user_id' => $agent->id, 'last_read_message_id' => $message->id, 'created_at' => now(), 'updated_at' => now()]);
         $this->sendAll();

@@ -81,7 +81,10 @@ class EodReportTest extends TestCase
             $this->getJson("/eod-reports/{$report->id}")->assertForbidden();
         }
         $admin->update(['status' => 'inactive']);
-        $this->actingAs($admin)->get('/eod-reports')->assertForbidden();
+        $this->actingAs($admin)->get('/eod-reports')->assertRedirect('/login');
+        $this->assertGuest();
+        $this->actingAs($admin)->getJson('/eod-reports')->assertForbidden();
+        $this->assertGuest();
     }
 
     public function test_foreign_deleted_and_stale_assignments_are_rejected(): void

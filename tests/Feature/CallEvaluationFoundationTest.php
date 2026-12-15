@@ -86,7 +86,7 @@ class CallEvaluationFoundationTest extends TestCase
     {
         $campaign = Campaign::query()->create(['name' => $campaignName, 'abbreviation' => strtoupper(substr($campaignName, 0, 3))]);
         $team = Team::query()->create(['name' => $teamName, 'campaign_id' => $campaign->id]);
-        $employee = User::factory()->create(['role' => 'agent']);
+        $employee = User::factory()->create(['role' => 'agent', 'status' => 'active']);
         $evaluator = User::factory()->create(['role' => 'manager']);
         TeamMember::query()->create(['team_id' => $team->id, 'user_id' => $employee->id]);
 

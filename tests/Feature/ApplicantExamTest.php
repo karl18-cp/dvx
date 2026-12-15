@@ -53,6 +53,8 @@ class ApplicantExamTest extends TestCase
 
     public function test_admin_and_qa_only_can_manage_questions_settings_and_results(): void
     {
+        // Exercise portal access without contacting a running Vite SSR server.
+        config(['inertia.ssr.enabled' => false]);
         $this->get('/management/applicant-exams')->assertRedirect('/login');
         foreach (['admin', 'qa_admin'] as $role) {
             $this->actingAs(User::factory()->create(['role' => $role, 'status' => 'active']));

@@ -35,7 +35,7 @@ class OpaquePageUrlTest extends TestCase
     public function test_inertia_visits_return_opaque_page_url_and_preserve_filters(): void
     {
         $leader = User::factory()->create(['role' => 'team_leader', 'status' => 'active']);
-        $response = $this->actingAs($leader)->get('/leave-requests?scope=team&status=needs_review', ['X-Inertia' => 'true', 'X-Inertia-Version' => app(HandleInertiaRequests::class)->version(request())])->assertOk();
+        $response = $this->actingAs($leader)->get('/leave-requests?scope=team&status=needs_review', ['X-Inertia' => 'true', 'X-Inertia-Version' => (string) app(HandleInertiaRequests::class)->version(request())])->assertOk();
         $url = $response->json('url');
         $this->assertStringStartsWith('/p/', $url);
         $this->assertStringContainsString('scope=team', $url);

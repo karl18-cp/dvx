@@ -48,6 +48,12 @@ class TeamLeaderWorkspaceTest extends TestCase
     public function test_two_stage_approval_only_credits_paid_attendance_after_admin(): void
     {
         [$admin, $leader, $agent] = $this->people();
+        $agent->personalInformation()->create([
+            'email' => $agent->email, 'birth_date' => '1995-01-01', 'start_date' => '2024-09-01',
+            'gender' => 'Other', 'civil_status' => 'Single', 'phone' => '09123456789',
+            'address' => 'Test address', 'emergency_contact_name' => 'Contact',
+            'emergency_contact_relationship' => 'Parent', 'emergency_contact_phone' => '09123456788',
+        ]);
         $schedule = CampaignSchedule::create(['name' => 'Day shift']);
         foreach (range(1, 7) as $day) {
             $schedule->days()->create(['day' => $day, 'no_schedule' => $day > 5, 'time_in' => '08:00', 'time_out' => '17:00', 'break_start' => '12:00', 'break_end' => '13:00']);

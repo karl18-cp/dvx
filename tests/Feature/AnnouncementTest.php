@@ -43,8 +43,14 @@ class AnnouncementTest extends TestCase
     {
         $this->get('/announcements')->assertRedirect('/login');
         $admin = User::factory()->create(['role' => 'admin', 'status' => 'inactive']);
-        $this->actingAs($admin)->get('/announcements')->assertForbidden();
-        $this->post('/announcements', ['title' => 'Test', 'body' => 'Test'])->assertForbidden();
+        $this->actingAs($admin)->get('/announcements')->assertRedirect('/login');
+        $this->assertGuest();
+        $payload = ['title' => 'Test', 'body' => 'Test'];
+        $this->actingAs($admin)->post('/announcements', $payload)->assertRedirect('/login');
+        $this->assertGuest();
+        $this->actingAs($admin)->postJson('/announcements', $payload)->assertForbidden();
+        $this->assertGuest();
+        $this->assertDatabaseCount('announcements', 0);
     }
 
     public function test_content_is_required_and_length_limited(): void

@@ -107,7 +107,10 @@ class AgentWorkspaceTest extends TestCase
         $this->assertDatabaseCount('attendance_records', 0);
         $agent->update(['status' => 'suspended']);
         foreach (['/my-requests', '/my-records', '/my-attendance'] as $url) {
-            $this->get($url)->assertForbidden();
+            $this->actingAs($agent)->get($url)->assertRedirect('/login');
+            $this->assertGuest();
+            $this->actingAs($agent)->getJson($url)->assertForbidden();
+            $this->assertGuest();
         }
     }
 

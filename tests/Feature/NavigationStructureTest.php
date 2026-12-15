@@ -39,7 +39,9 @@ class NavigationStructureTest extends TestCase
         $this->assertStringContainsString("label: 'Campaign'", $source);
 
         $assignments = file_get_contents(resource_path('js/pages/assessments/assignments.tsx'));
-        $this->assertStringContainsString('href="/management/assessments/schedule"', $assignments);
+        $this->assertSame(1, substr_count($assignments, 'onClick={() => setScheduleOpen(true)}'));
+        $this->assertStringContainsString('<AssignmentScheduleDialog', $assignments);
+        $this->assertStringContainsString('onClose={() => setScheduleOpen(false)}', $assignments);
 
         $trainingLibrary = file_get_contents(resource_path('js/pages/assessments/training-library.tsx'));
         $this->assertStringContainsString('href="/management/question-bank"', $trainingLibrary);
