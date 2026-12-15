@@ -1,0 +1,597 @@
+body:has(.dvxp .park-scene)
+    button[aria-label='Open Mini-Games']
+    > span:first-of-type {
+    display: none;
+}
+.dvxp .park-bar {
+    padding: 14px 18px;
+    margin-bottom: 20px;
+    background: #e3f4ce;
+    border: 2px solid var(--ink);
+    border-radius: 16px;
+}
+.dvxp .park-bar button {
+    flex-shrink: 0;
+}
+.dvxp .park-bar h2 {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0;
+}
+.dvxp .pet-wrap:has(.park) {
+    max-width: 1500px !important;
+}
+.park-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 18px;
+    align-items: start;
+}
+.park-scene {
+    position: relative;
+    overflow: hidden;
+    isolation: isolate;
+}
+.park-scene canvas {
+    cursor: crosshair;
+    touch-action: manipulation;
+}
+.dvxp .park-scene button.park-name,
+.dvxp .park-scene button.park-name:hover:not(:disabled) {
+    position: absolute;
+    transform: translate(-50%, -100%);
+    width: max(32px, 5%);
+    height: max(32px, 11%);
+    border: none;
+    background: transparent;
+    min-height: 0;
+    opacity: 1;
+    align-items: end;
+    padding: 0;
+}
+.dvxp .park-name span {
+    position: absolute;
+    top: 96%;
+    max-width: 145%;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    border-radius: 9px;
+    background: var(--ink);
+    color: white;
+    padding: 1px 4px;
+    line-height: 1.2;
+    font-size: clamp(9px, 0.8vw, 11px);
+}
+.park-scene[data-crowded='true']
+    .park-name:not(.is-me, .is-chosen, :hover, :focus-visible)
+    span {
+    opacity: 0;
+}
+.park-scene .park-name.is-me {
+    pointer-events: none;
+}
+.dvxp .park-name.is-me span {
+    background: #ffe281;
+    color: var(--ink);
+}
+.dvxp .park-name.is-chosen span {
+    background: #ffbed5;
+    color: var(--ink);
+}
+.dvxp .park-roster {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 210px), 1fr));
+    gap: 6px;
+    margin: 14px 0;
+    max-height: 205px;
+    overflow: auto;
+    padding: 3px;
+}
+.dvxp .park-roster button {
+    justify-content: space-between;
+    overflow-wrap: anywhere;
+}
+.dvxp .park-actions {
+    max-width: 420px;
+    display: flex;
+    gap: 5px;
+    flex-wrap: wrap;
+    margin: 10px 0;
+}
+.dvxp .park-actions button {
+    flex: 1;
+    white-space: nowrap;
+    padding: 6px;
+}
+.park .pet-tip {
+    padding-top: 0;
+}
+.park .pet-card .pet-tip {
+    margin-top: 20px;
+}
+.park-privacy {
+    margin-top: 18px;
+    border-top: 1px solid var(--line);
+    padding-top: 14px;
+}
+
+@media (max-width: 480px) {
+    .dvxp .park .pet-controls {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .dvxp .park-bar {
+        padding: 10px;
+        flex-wrap: wrap;
+    }
+    .dvxp .park-name span {
+        padding: 1px 3px;
+    }
+}
+.dvxp {
+    --ink: #432d46;
+    --line: #e9dacc;
+    --cream: #fffaf0;
+    min-height: 100%;
+    color: var(--ink);
+    background-color: #f8eedf;
+    background-image: radial-gradient(#eedec8 1px, transparent 1px);
+    background-size: 14px 14px;
+    padding: clamp(12px, 3vw, 38px) clamp(12px, 3vw, 38px) 115px;
+    font-size: 14px;
+}
+.dvxp .pet-wrap {
+    max-width: 1160px;
+    margin: auto;
+}
+.dvxp header,
+.pet-caption,
+.pet-flex,
+.pet-reward {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+.dvxp header {
+    margin: 18px 0 22px;
+}
+.dvxp .pet-kicker,
+.dvxp h1,
+.dvxp h2,
+.pet-wallet,
+.pet-caption {
+    font-family: ui-monospace, Consolas, monospace;
+    font-weight: 900;
+    line-height: 1.12;
+}
+.dvxp h1 {
+    font-size: clamp(28px, 4vw, 44px);
+    letter-spacing: -0.07em;
+}
+.dvxp h2 {
+    font-size: 21px;
+    letter-spacing: -0.05em;
+    margin: 22px 0 9px;
+}
+.dvxp h2:first-child {
+    margin-top: 0;
+}
+.pet-kicker {
+    color: #ad4c43;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    font-size: 11px;
+}
+.pet-wallet,
+.pet-back,
+.pet-caption span,
+.dvxp button,
+.dvxp .pet-check {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-weight: 800;
+}
+.pet-wallet {
+    background: #ffda77;
+    border: 2px solid var(--ink);
+    box-shadow: 0 3px var(--ink);
+    padding: 10px 14px;
+    border-radius: 30px;
+    font-size: 16px;
+}
+.pet-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.2fr) minmax(370px, 1fr);
+    align-items: start;
+    gap: clamp(14px, 2vw, 26px);
+}
+.pet-left {
+    position: sticky;
+    top: 16px;
+    min-width: 0;
+}
+.pet-frame,
+.pet-card {
+    border: 2px solid var(--ink);
+    border-radius: 18px;
+    box-shadow: 0 5px var(--ink);
+    background: var(--cream);
+    min-width: 0;
+}
+.pet-frame {
+    overflow: hidden;
+}
+.pet-caption {
+    padding: 16px;
+    font-size: 17px;
+    overflow-wrap: anywhere;
+}
+.pet-caption span {
+    font-size: 13px;
+}
+.pet-scene {
+    position: relative;
+    background: #ffe1b3;
+}
+.dvxp canvas {
+    image-rendering: pixelated;
+    display: block;
+    width: 100%;
+    height: auto;
+}
+.pet-scene canvas {
+    border-block: 2px solid var(--ink);
+}
+.dvxp .pet-scene button.pet-furniture,
+.dvxp .pet-scene button.pet-furniture:hover:not(:disabled) {
+    position: absolute;
+    min-height: 0;
+    padding: 0;
+    border: none;
+    background: transparent;
+}
+.pet-scene .pet-furniture[data-dish='true']:enabled {
+    z-index: 1;
+}
+.dvxp .pet-scene button.pet-furniture:hover {
+    box-shadow: 0 0 12px 3px #ffeab177;
+}
+.dvxp .pet-scene button.pet-furniture:focus-visible {
+    outline: 2px dashed var(--ink);
+    outline-offset: 1px;
+}
+.dvxp .pet-scene button[hidden] {
+    display: none;
+}
+.dvxp .pet-scene button.pet-target,
+.dvxp .pet-scene button.pet-target:hover:not(:disabled) {
+    position: absolute;
+    top: 50%;
+    width: 20%;
+    height: 36%;
+    transform: translateX(-50%);
+    padding: 0;
+    border: none;
+    border-radius: 42%;
+    background: transparent;
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+}
+.dvxp .pet-scene button.pet-target.pet-ball,
+.dvxp .pet-scene button.pet-target.pet-ball:hover:not(:disabled) {
+    z-index: 2;
+    width: 12%;
+    height: 18%;
+    min-width: 36px;
+    min-height: 36px;
+    transform: translate(-50%, -50%);
+    border-radius: 50%;
+}
+.dvxp .pet-scene button.pet-target:active {
+    cursor: grabbing;
+}
+.dvxp .pet-target:focus-visible {
+    outline: 3px dashed var(--ink);
+    outline-offset: 2px;
+}
+.pet-touch-hint {
+    text-align: center;
+    padding: 10px;
+    font-size: 12px;
+    font-weight: 800;
+    color: #765265;
+}
+.dvxp .pet-needs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    padding: 0 14px;
+}
+.pet-need {
+    border: 1px solid #efcbae;
+    background: #ffefd9;
+    border-radius: 13px;
+    padding: 10px;
+    color: #8b4629;
+}
+.pet-need.water {
+    background: #e5f5ff;
+    border-color: #bedfed;
+    color: #245f86;
+}
+.pet-need > div {
+    display: flex;
+    gap: 5px;
+    align-items: center;
+    font-weight: 800;
+    font-size: 13px;
+}
+.pet-need strong {
+    margin-left: auto;
+}
+.dvxp .pet-need progress {
+    --meter: #e47a42;
+    appearance: none;
+    border: 0;
+    border-radius: 8px;
+    overflow: hidden;
+    background: #ffffffae;
+    display: block;
+    margin: 6px 0 10px;
+}
+.dvxp .pet-need.water progress {
+    --meter: #368ccb;
+}
+.pet-need progress::-webkit-progress-bar {
+    background: transparent;
+}
+.pet-need progress::-webkit-progress-value {
+    background: var(--meter);
+    border-radius: 8px;
+}
+.pet-need progress::-moz-progress-bar {
+    background: var(--meter);
+    border-radius: 8px;
+}
+.dvxp .pet-need button {
+    width: 100%;
+    padding: 6px 2px;
+}
+.pet-need small {
+    display: block;
+    margin-top: 6px;
+    font-weight: 800;
+    overflow-wrap: anywhere;
+}
+.pet-touch-hint + .pet-controls {
+    padding-top: 0;
+}
+.dvxp .placing {
+    cursor: crosshair;
+    outline: 4px dashed #fff;
+    outline-offset: -7px;
+}
+.pet-pop,
+.pet-tag {
+    position: absolute;
+    left: 50%;
+    top: 18%;
+    transform: translateX(-50%);
+    padding: 6px 14px;
+    background: white;
+    border: 2px solid var(--ink);
+    border-radius: 16px;
+    font-weight: 900;
+    pointer-events: none;
+}
+.pet-tag {
+    top: 5%;
+    font-size: 12px;
+}
+@media (prefers-reduced-motion: no-preference) {
+    .pet-pop {
+        animation: pet-rise 1.7s ease-out both;
+    }
+    @keyframes pet-rise {
+        from {
+            top: 36%;
+            opacity: 0;
+        }
+        25%,
+        80% {
+            opacity: 1;
+        }
+        to {
+            top: 12%;
+            opacity: 0;
+        }
+    }
+}
+.dvxp button {
+    cursor: pointer;
+    justify-content: center;
+    padding: 8px 11px;
+    min-height: 36px;
+    border: 1.5px solid #cbb8b3;
+    border-radius: 10px;
+    background: #fffdf9;
+    color: var(--ink);
+    font-size: 13px;
+    line-height: 1.2;
+}
+.dvxp button:hover:not(:disabled) {
+    border-color: var(--ink);
+    background: #ffedbb;
+}
+.dvxp button[aria-pressed='true'] {
+    background: #ffdf89;
+    border-color: var(--ink);
+    box-shadow: 0 2px var(--ink);
+}
+.dvxp button.primary {
+    background: #28685b;
+    color: white;
+    border-color: var(--ink);
+    box-shadow: 0 2px var(--ink);
+}
+.dvxp button.primary:hover:not(:disabled) {
+    background: #194f43;
+}
+.dvxp button:disabled {
+    opacity: 0.58;
+    cursor: default;
+}
+.dvxp .wide {
+    width: 100%;
+    padding: 12px;
+}
+.pet-controls,
+.dvxp nav {
+    display: flex;
+    gap: 8px;
+}
+.pet-controls {
+    padding: 14px;
+}
+.pet-controls button,
+.dvxp nav button {
+    flex: 1;
+    padding: 11px 4px;
+}
+.dvxp nav {
+    margin-bottom: 20px;
+}
+.pet-card {
+    padding: clamp(12px, 1.65vw, 22px);
+}
+.dvxp p {
+    font-size: 13px;
+    line-height: 1.55;
+    color: #6d5561;
+}
+.pet-note,
+.pet-tip {
+    text-align: center;
+    padding: 15px 8px;
+    font-weight: 700;
+}
+.pet-choices,
+.pet-items {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+    margin: 16px 0;
+}
+.pet-items {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.pet-items article,
+.pet-items > button,
+.pet-choices button,
+.dvxp button.pet-look {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    font-size: 12px;
+    gap: 5px;
+    padding: 5px;
+}
+.pet-items article {
+    background: #f7eddd;
+    border-radius: 12px;
+    justify-content: flex-start;
+}
+.pet-items article button {
+    font-size: 12px;
+    padding: 6px 2px;
+}
+.pet-items canvas,
+.pet-choices canvas {
+    max-width: 92px;
+}
+.pet-choices canvas {
+    max-width: 76px;
+}
+.dvxp label {
+    display: block;
+    font-size: 13px;
+    font-weight: 800;
+    margin: 12px 0;
+}
+.dvxp input:not([type='checkbox']) {
+    display: block;
+    border: 1.5px solid #c5afaa;
+    background: white;
+    padding: 10px;
+    width: 100%;
+    border-radius: 9px;
+    margin-top: 5px;
+}
+.dvxp input,
+.dvxp progress {
+    accent-color: #287566;
+}
+.dvxp progress {
+    width: 100%;
+    height: 12px;
+}
+.pet-cats {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    margin: 10px 0;
+}
+.pet-cats button {
+    font-size: 12px;
+    min-height: 30px;
+    padding: 6px 9px;
+}
+.pet-reward {
+    padding: 14px 0;
+    border-bottom: 1px solid var(--line);
+}
+.pet-reward button {
+    flex-shrink: 0;
+}
+@media (max-width: 1040px) {
+    .pet-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .pet-left {
+        position: static;
+    }
+    .pet-wrap {
+        max-width: 650px !important;
+    }
+}
+@media (max-width: 480px) {
+    .dvxp {
+        padding-inline: 9px;
+    }
+    .pet-choices {
+        gap: 4px;
+    }
+    .pet-choices button {
+        font-size: 10px;
+    }
+    .pet-items {
+        gap: 5px;
+    }
+    .pet-wallet {
+        font-size: 12px;
+        padding: 8px;
+    }
+    .dvxp nav button {
+        font-size: 12px;
+    }
+    .pet-caption {
+        font-size: 15px;
+    }
+}

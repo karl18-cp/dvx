@@ -7,6 +7,7 @@ import DailyBrief from '@/components/daily-brief';
 import { DiverTextUnreadProvider } from '@/components/divertext-unread-provider';
 import { MessageWidget } from '@/components/message-widget';
 import { MiniGamesPanel } from '@/components/mini-games-panel';
+import { canPlayMiniGames } from '@/lib/mini-games';
 import type { Auth } from '@/types';
 import type { AppLayoutProps } from '@/types';
 
@@ -35,9 +36,7 @@ export default function AppSidebarLayout({
                 {!['trainee', 'qa_admin', 'accounting'].includes(
                     auth.user.role,
                 ) && <MessageWidget />}
-                {['agent', 'team_leader'].includes(auth.user.role) && (
-                    <MiniGamesPanel />
-                )}
+                {canPlayMiniGames(auth.user.role) && <MiniGamesPanel />}
             </AppShell>
         </DiverTextUnreadProvider>
     );

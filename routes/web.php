@@ -1,8 +1,6 @@
 <?php
 
 use App\Http\Controllers\AccountingController;
-use App\Http\Controllers\PayslipUploadsController;
-use App\Http\Controllers\PayslipWorkbookController;
 use App\Http\Controllers\AccountingDashboardController;
 use App\Http\Controllers\AccountingDocumentController;
 use App\Http\Controllers\AccountingExpenseController;
@@ -63,9 +61,12 @@ use App\Http\Controllers\MiniGameController;
 use App\Http\Controllers\MyPayslipController;
 use App\Http\Controllers\NotificationFeedController;
 use App\Http\Controllers\OperationsHealthController;
+use App\Http\Controllers\PayslipUploadsController;
+use App\Http\Controllers\PayslipWorkbookController;
 use App\Http\Controllers\PerformanceManagementController;
 use App\Http\Controllers\PersonalAttendanceController;
 use App\Http\Controllers\PersonalWorkspaceController;
+use App\Http\Controllers\PetController;
 use App\Http\Controllers\PublicFormSettingsController;
 use App\Http\Controllers\PublicUpdateController;
 use App\Http\Controllers\QaDashboardController;
@@ -153,6 +154,12 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::post('performance/{type}/{id}/acknowledge', [PerformanceManagementController::class, 'acknowledge'])->whereIn('type', ['review', 'meeting', 'pip'])->whereNumber('id')->name('performance.acknowledge');
     Route::post('daily-brief/complete', [DailyBriefController::class, 'complete'])->middleware('throttle:10,1')->name('daily-brief.complete');
     Route::get('mini-games', [MiniGameController::class, 'index'])->name('mini-games');
+    Route::prefix('mini-games/pets')->controller(PetController::class)->group(function (): void {
+        Route::get('/', 'index')->name('mini-games.pets');
+        Route::get('village', 'village')->middleware('throttle:60,1');
+        Route::post('park', 'park')->middleware('throttle:60,1');
+        Route::post('action', 'action')->middleware('throttle:90,1');
+    });
     Route::get('mini-games/snapshot', [MiniGameController::class, 'snapshot'])->middleware('throttle:120,1');
     Route::post('mini-games/heartbeat', [MiniGameController::class, 'heartbeat'])->middleware('throttle:60,1');
     Route::patch('mini-games/call-state', [MiniGameController::class, 'callState'])->middleware('throttle:60,1');

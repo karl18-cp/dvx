@@ -44,6 +44,13 @@ class User extends Authenticatable implements PasskeyUser
         return $this->status === 'active' && ($this->role !== 'trainee' || in_array($this->training_status, ['in_training', 'graduated'], true));
     }
 
+    public const MINI_GAME_ROLES = ['agent', 'team_leader', 'admin'];
+
+    public function canPlayMiniGames(): bool
+    {
+        return $this->canAccessAccount() && in_array($this->role, self::MINI_GAME_ROLES, true);
+    }
+
     public function hasPermission(string $permission): bool
     {
         return app(RolePermissionService::class)->can($this, $permission);

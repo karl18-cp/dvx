@@ -1,4 +1,4 @@
-import { Head } from '@inertiajs/react';
+import { Head, Link } from '@inertiajs/react';
 import { BellRing, Gamepad2, ShieldCheck, Zap } from 'lucide-react';
 
 export default function MiniGames() {
@@ -13,7 +13,7 @@ export default function MiniGames() {
                         </p>
                         <h1 className="mt-2 flex items-center gap-3 text-3xl font-black text-slate-950">
                             <Gamepad2 className="text-red-700" />
-                            Multiplayer Mini-Games
+                            Mini-Games
                         </h1>
                         <p className="mt-2 max-w-3xl text-slate-600">
                             Challenge coworkers during available time. The
@@ -22,6 +22,22 @@ export default function MiniGames() {
                             when an incoming-call event is received.
                         </p>
                     </header>
+                    <Link
+                        href="/mini-games/pets"
+                        className="flex flex-wrap items-center gap-5 rounded-3xl border-2 border-[#583a51] bg-[#ffebba] p-5 text-[#432d46] shadow-[0_4px_0_#583a51] hover:bg-[#ffe3a0]"
+                    >
+                        <img src="/dvx-pet.svg" width="80" height="76" alt="" />
+                        <div className="flex-1">
+                            <h2 className="text-xl font-black">DVX Pets</h2>
+                            <p>
+                                Adopt a pixel pet, decorate your home and visit
+                                coworkers.
+                            </p>
+                        </div>
+                        <span className="rounded-xl bg-[#432d46] px-4 py-3 font-bold text-white">
+                            Open village →
+                        </span>
+                    </Link>
                     <section className="grid gap-4 md:grid-cols-3">
                         {[
                             [
@@ -66,7 +82,7 @@ export default function MiniGames() {
                         </h2>
                         <p className="mt-2 text-slate-600">
                             Use the floating <b>Mini-Games</b> button at the
-                            bottom-right. It shows online agents, current
+                            bottom-right. It shows online players, current
                             availability, invitations, open rooms, quick match
                             options, and the friendly leaderboard.
                         </p>

@@ -59,6 +59,7 @@ import {
     accountingSections,
     accountingSectionUrl,
 } from '@/lib/accounting-sections';
+import { canPlayMiniGames } from '@/lib/mini-games';
 import { dashboard, logout } from '@/routes';
 import type { Auth } from '@/types';
 
@@ -788,7 +789,7 @@ export function AppSidebar() {
                         .filter(
                             (item) =>
                                 (item.label !== 'Mini-Games' ||
-                                    auth.user.role === 'team_leader') &&
+                                    canPlayMiniGames(auth.user.role)) &&
                                 (!['Task Tracker', 'EOD Report'].includes(
                                     item.label,
                                 ) ||

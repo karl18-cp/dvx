@@ -10,6 +10,7 @@ import {
     LoaderCircle,
     Maximize2,
     Minimize2,
+    PawPrint,
     Play,
     RotateCcw,
     Send,
@@ -266,6 +267,18 @@ export function MiniGamesPanel() {
                         </div>
                     </header>
                     <div className="flex-1 overflow-y-auto bg-slate-50 p-4">
+                        {!room && (
+                            <Link
+                                href="/mini-games/pets"
+                                onClick={() => setOpen(false)}
+                                className="mb-4 flex items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 p-3 font-bold text-amber-950"
+                            >
+                                <PawPrint size={20} /> DVX Pets
+                                <span className="ml-auto text-xs">
+                                    Open village →
+                                </span>
+                            </Link>
+                        )}
                         {error && (
                             <p className="mb-3 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">
                                 {error}
@@ -444,7 +457,7 @@ function Lobby({
                         }
                         className="rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm"
                     >
-                        <option value="">Choose agent</option>
+                        <option value="">Choose player</option>
                         {people
                             .filter((person) => person.status === 'available')
                             .map((person) => (
@@ -520,7 +533,7 @@ function Presence({ people, me }: { people: GamePerson[]; me: number }) {
     return (
         <section>
             <div className="mb-2 flex items-center justify-between">
-                <h3 className="font-black">Agent availability</h3>
+                <h3 className="font-black">Player availability</h3>
                 <span className="text-xs text-slate-500">
                     {people.length} online
                 </span>
@@ -541,7 +554,9 @@ function Presence({ people, me }: { people: GamePerson[]; me: number }) {
                                 {person.team ||
                                     (person.role === 'team_leader'
                                         ? 'Team Leader'
-                                        : 'Agent')}
+                                        : person.role === 'admin'
+                                          ? 'Admin'
+                                          : 'Agent')}
                             </p>
                         </div>
                         <span className="flex items-center gap-1.5 text-xs text-slate-600 capitalize">

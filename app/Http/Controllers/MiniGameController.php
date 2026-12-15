@@ -34,7 +34,7 @@ class MiniGameController extends Controller
         $cutoff = now()->subSeconds(20);
         $people = User::query()
             ->where('users.status', 'active')
-            ->whereIn('users.role', ['agent', 'team_leader'])
+            ->whereIn('users.role', User::MINI_GAME_ROLES)
             ->with('teamMembership.team:id,name')
             ->leftJoin('mini_game_presences', 'users.id', '=', 'mini_game_presences.user_id')
             ->where(fn ($query) => $query->where('users.id', $user->id)->orWhere('mini_game_presences.last_seen_at', '>=', $cutoff))
@@ -148,8 +148,8 @@ class MiniGameController extends Controller
         $user = $this->player($request);
         throw_unless($room->host_id === $user->id && $room->status === 'waiting', ValidationException::withMessages(['room' => 'Only the host of a waiting room can invite a coworker.']));
         $data = $request->validate(['user_id' => ['required', 'integer', 'different:'.'sender_id']]);
-        $recipient = User::query()->whereKey($data['user_id'])->where('status', 'active')->whereIn('role', ['agent', 'team_leader'])->firstOrFail();
-        throw_if($recipient->id === $user->id, ValidationException::withMessages(['user_id' => 'Choose another agent.']));
+        $recipient = User::query()->whereKey($data['user_id'])->where('status', 'active')->whereIn('role', User::MINI_GAME_ROLES)->firstOrFail();
+        throw_if($recipient->id === $user->id, ValidationException::withMessages(['user_id' => 'Choose another player.']));
         MiniGameInvitation::updateOrCreate(['room_id' => $room->id, 'recipient_id' => $recipient->id], [
             'sender_id' => $user->id, 'status' => 'pending', 'expires_at' => now()->addMinutes(10),
         ]);
@@ -256,7 +256,7 @@ class MiniGameController extends Controller
     private function player(Request $request): User
     {
         $user = $request->user();
-        abort_unless($user?->canAccessAccount() && in_array($user->role, ['agent', 'team_leader'], true), 403);
+        abort_unless($user?->canPlayMiniGames(), 403);
 
         return $user;
     }

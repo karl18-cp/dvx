@@ -1,3 +1,7 @@
+export function canPlayMiniGames(role: string) {
+    return ['agent', 'team_leader', 'admin'].includes(role);
+}
+
 export type GameType =
     'tic_tac_toe' | 'connect_four' | 'checkers' | 'chess' | 'poker';
 
