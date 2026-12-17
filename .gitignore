@@ -45,3 +45,4 @@ yarn-error.log
 /weiss-stage-*/
 /storage/framework/*-live-build*
 /storage/framework/payslip-uploads-build*
+/storage/framework/game-request-*.lock

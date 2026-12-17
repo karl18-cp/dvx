@@ -74,7 +74,7 @@ class PetParkTest extends TestCase
         $this->sendAction($a, $two, 'join')->assertOk();
         $this->sendAction($a, $one, 'leave')->assertOk();
         $this->sendAction($a, $two, 'pulse')->assertJsonCount(1, 'players');
-        $this->travel(17)->seconds();
+        $this->travel(46)->seconds();
         $this->sendAction($a,$two,'pulse')->assertJsonPath('expired',true);
         $this->sendAction($this->visitor('agent'),$one,'join')->assertJsonCount(1,'players');
     }

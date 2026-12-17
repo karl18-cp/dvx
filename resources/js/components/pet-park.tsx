@@ -167,7 +167,7 @@ function drawScene(
 
             const elapsed = now - sent;
 
-            if (elapsed < 0 || elapsed > 9000) {
+            if (elapsed < 0 || elapsed > 15000) {
                 continue;
             }
 
@@ -235,6 +235,8 @@ export function PetPark({ leave }: { leave: () => void }) {
         let request: AbortController | undefined;
         let nextMove = 0;
         let turnTimer = 0;
+        let delay = 12000;
+        let failures = 0;
         function flush() {
             clearTimeout(turnTimer);
 
@@ -251,7 +253,7 @@ export function PetPark({ leave }: { leave: () => void }) {
             }
 
             // Coalesce rapid taps while keeping writes ordered under the park rate limit.
-            nextMove = performance.now() + 1150;
+            nextMove = performance.now() + 2000;
             void update(intent.current);
         }
         async function update(command: Command) {
@@ -289,6 +291,8 @@ export function PetPark({ leave }: { leave: () => void }) {
                 if (controller.signal.aborted || closed) {
                     return;
                 }
+                failures = 0;
+                delay = next.players.length > 1 ? 6000 : 12000;
 
                 if (next.expired) {
                     visit = '';
@@ -324,6 +328,7 @@ export function PetPark({ leave }: { leave: () => void }) {
                 report('');
             } catch (e) {
                 if (!controller.signal.aborted && !closed) {
+                    failures++;
                     if (command === intent.current) {
                         intent.current = undefined;
                     }
@@ -340,7 +345,10 @@ export function PetPark({ leave }: { leave: () => void }) {
                     } else if (visit) {
                         timer = window.setTimeout(
                             () => void update({ action: 'pulse' }),
-                            3200,
+                            (failures
+                                ? Math.min(15000 * 2 ** (failures - 1), 120000)
+                                : delay) +
+                                Math.random() * 1000,
                         );
                     }
                 }

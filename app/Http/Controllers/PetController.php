@@ -113,7 +113,7 @@ class PetController extends Controller
         ]);
         $action = $data['action'];
         $now = now()->getTimestampMs();
-        $cutoff = $now - 16000;
+        $cutoff = $now - 45000;
         $pet = VillagePet::whereBelongsTo($user, 'owner')->firstOrFail(['id']);
         $mine = DB::table('pet_park_visits')->where('pet_id', $pet->id)->where('visit', $data['visit']);
         if ($action === 'leave') {
@@ -135,7 +135,6 @@ class PetController extends Controller
                 'activity' => 'explore', 'started' => $now, 'x' => $x, 'y' => $y,
                 'from_x' => $x, 'from_y' => $y, 'gesture' => null, 'recipient' => null, 'sent' => null,
             ]], ['pet_id']);
-            DB::table('pet_park_visits')->where('seen', '<', $cutoff)->delete();
         } else {
             $updates = ['seen' => $now];
             if (in_array($action, ['explore', 'move', 'slide', 'swing', 'bounce'], true)) {
@@ -169,7 +168,7 @@ class PetController extends Controller
             $visible = array_intersect_key($this->equipment($visitor, $visitor->owner_role),
                 config('pets.shop.Hats') + config('pets.shop.Clothes') + config('pets.shop.Glasses') + config('pets.shop.Balls'));
             $view['equipped'] = (object) array_fill_keys(array_keys($visible), []);
-            if ($now - (int) $view['sent'] > 10000) {
+            if ($now - (int) $view['sent'] > 15000) {
                 $view['gesture'] = $view['recipient'] = $view['sent'] = null;
             }
 

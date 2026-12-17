@@ -25,7 +25,7 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
         $middleware->encryptCookies(except: ['appearance', 'sidebar_state']);
 
-        $middleware->web(append: [
+        $middleware->web(prepend: [\App\Http\Middleware\LimitConcurrentGameRequests::class], append: [
             \App\Http\Middleware\EnsureActiveAccount::class,
             \App\Http\Middleware\RestrictAccountingAccess::class,
             HandleAppearance::class,

@@ -31,7 +31,7 @@ class MiniGameController extends Controller
     {
         $user = $this->player($request);
         $this->touch($user);
-        $cutoff = now()->subSeconds(20);
+        $cutoff = now()->subSeconds(65);
         $people = User::query()
             ->where('users.status', 'active')
             ->whereIn('users.role', User::MINI_GAME_ROLES)

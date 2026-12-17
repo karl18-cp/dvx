@@ -29,7 +29,7 @@ Players can separately claim 5 coins each Manila calendar day, even with zero ap
 
 Use **Visit park** to bring your pet to the shared playground. Joining shows your name, pet and worn accessories to other active visitors, even when your home is private. Tap the lawn to walk, or choose the slide, swing or trampoline. Pets stay at the chosen spot until you select **Explore**, pick a ride or move again. Select another visitor on the lawn or in the roster to wave, send a heart or pass a ball. These activities do not affect balances or daily rewards.
 
-The park synchronizes through DVX every few seconds. Each pet has one active visit. Going home, hiding the tab or receiving a call ends the visit. When the tab becomes visible again it rejoins, unless a call closed the park. Disconnected visitors disappear after 16 seconds without updates. No additional server process is required.
+The park synchronizes about every 6 seconds with other visitors and every 12 seconds when you're alone. Pet care synchronizes about every 2 minutes while the page is visible and the pet is awake. Each pet has one active visit. Going home, hiding the tab or receiving a call ends the visit. When the tab becomes visible again it rejoins, unless a call closed the park. Disconnected visitors disappear after 45 seconds without updates. No additional server process is required.
 
 ## Deployment
 

@@ -472,8 +472,11 @@ export default function Pets({
 
         let pending = false;
         let resume = true;
+        let timer = 0;
+        let delay = 120000;
         const controller = new AbortController();
         async function tick() {
+            clearTimeout(timer);
             if (document.hidden || pending) {
                 return;
             }
@@ -497,11 +500,18 @@ export default function Pets({
                 ) {
                     setNeeds(levels);
                 }
+                delay = 120000;
             } catch {
-                // A later heartbeat will restore the server's levels after a disconnect.
                 resume = true;
+                delay = Math.min(delay * 2, 600000);
             } finally {
                 pending = false;
+                if (!document.hidden && !controller.signal.aborted) {
+                    timer = window.setTimeout(
+                        () => void tick(),
+                        delay + Math.random() * 10000,
+                    );
+                }
             }
         }
         function visibility() {
@@ -509,15 +519,19 @@ export default function Pets({
 
             if (!document.hidden) {
                 void tick();
+            } else {
+                clearTimeout(timer);
             }
         }
-        void tick();
-        const timer = window.setInterval(() => void tick(), 30000);
+        timer = window.setTimeout(
+            () => void tick(),
+            1000 + Math.random() * 3000,
+        );
         document.addEventListener('visibilitychange', visibility);
 
         return () => {
             controller.abort();
-            clearInterval(timer);
+            clearTimeout(timer);
             document.removeEventListener('visibilitychange', visibility);
         };
     }, [awake]);

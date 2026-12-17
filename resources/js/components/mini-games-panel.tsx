@@ -84,9 +84,16 @@ export function MiniGamesPanel() {
     const [error, setError] = useState('');
     const [incomingCall, setIncomingCall] = useState(false);
     const pending = useRef(false);
+    const snapshotFailed = useRef(false);
+    const roomId = room?.id;
+    const active = (open && !minimized) || !!roomId;
 
     const refresh = useCallback(async () => {
-        if (pending.current || document.visibilityState !== 'visible') {
+        if (
+            !active ||
+            pending.current ||
+            document.visibilityState !== 'visible'
+        ) {
             return;
         }
 
@@ -98,16 +105,20 @@ export function MiniGamesPanel() {
             );
             setSnapshot(next);
 
-            if (room) {
-                const latest = next.rooms.find((item) => item.id === room.id);
+            if (roomId) {
+                const latest = next.rooms.find((item) => item.id === roomId);
 
                 if (latest) {
-                    setRoom(latest);
+                    setRoom((current) =>
+                        current?.id === roomId ? latest : current,
+                    );
                 }
             }
 
             setError('');
+            snapshotFailed.current = false;
         } catch (reason) {
+            snapshotFailed.current = true;
             setError(
                 reason instanceof Error
                     ? reason.message
@@ -116,25 +127,36 @@ export function MiniGamesPanel() {
         } finally {
             pending.current = false;
         }
-    }, [room]);
+    }, [active, roomId]);
 
     useEffect(() => {
-        const initial = window.setTimeout(() => void refresh(), 0);
-        const timer = window.setInterval(
-            () => void refresh(),
-            room ? 1200 : 4000,
-        );
+        if (!active) return;
+        let stopped = false;
+        let timer = 0;
+        let failures = 0;
+        const interval = roomId ? 4000 : 15000;
+        const poll = async () => {
+            await refresh();
+            if (stopped) return;
+            failures = snapshotFailed.current ? Math.min(failures + 1, 4) : 0;
+            timer = window.setTimeout(
+                poll,
+                Math.min(interval * 2 ** failures, 120000) +
+                    Math.random() * 1000,
+            );
+        };
+        timer = window.setTimeout(poll, 0);
         const focus = () => void refresh();
         window.addEventListener('focus', focus);
         document.addEventListener('visibilitychange', focus);
 
         return () => {
-            window.clearTimeout(initial);
-            window.clearInterval(timer);
+            stopped = true;
+            window.clearTimeout(timer);
             window.removeEventListener('focus', focus);
             document.removeEventListener('visibilitychange', focus);
         };
-    }, [refresh, room]);
+    }, [active, refresh, roomId]);
 
     useEffect(() => {
         const callStarted = () => {
